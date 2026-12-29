@@ -540,7 +540,7 @@ describe("university grade scales", () => {
         lms: true,
         timetable: true,
         exams: false,
-        officialGrades: false,
+        officialGrades: true,
         degreeAudit: true,
         singleSso: true,
       },

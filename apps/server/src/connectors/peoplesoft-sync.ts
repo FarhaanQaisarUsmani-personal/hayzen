@@ -34,6 +34,8 @@ import {
   parsePeopleSoftStudentCenterHolds,
   parsePeopleSoftTermGrades,
   parsePeopleSoftTermOptions,
+  parseSheridanProgramGrades,
+  parseSheridanCourseHistory,
   PEOPLESOFT_SESSION_ACTION,
   PEOPLESOFT_SESSION_FIELD,
   type PeopleSoftGradingRules,
@@ -382,7 +384,8 @@ export async function syncPeopleSoftSis(
     });
     const resolveCourseId = (code: string): CourseId =>
       ctx.lookupCourseId(code) ?? (`course_banner_${ctx.normCode(code).toLowerCase()}` as CourseId);
-    const timetableOnly = !sis.courseHistory && !sis.examSchedule && !sis.studentCenter;
+    const timetableOnly =
+      (!sis.courseHistory || !!sis.programGrades) && !sis.examSchedule && !sis.studentCenter;
     const schedulePortal: Portal = async (target, post) => {
       const res = await portal(target, post);
       const byClass = "DERIVED_SSR_FL_SSR_VW_CLSCHD_OPT";
@@ -563,7 +566,10 @@ export async function syncPeopleSoftSis(
     const transcript =
       posted ??
       (history
-        ? parsePeopleSoftCourseHistory(history.html, gradeRules).map((c) => ({
+        ? (sis.programGrades ? parseSheridanCourseHistory : parsePeopleSoftCourseHistory)(
+            history.html,
+            gradeRules,
+          ).map((c) => ({
             ...c,
             termLabel: termName(c.termLabel),
           }))
@@ -605,6 +611,26 @@ export async function syncPeopleSoftSis(
     // 4. Holds from the Student Center. `null` (page missing or unreadable) keeps the holds Hayzen already has.
     step = 3;
     const signedOut = sessions?.problem instanceof SessionLost;
+    if (!signedOut && sis.programGrades) {
+      const grades = await portal(sis.programGrades).catch((error) => {
+        if (error instanceof SessionLost) throw error;
+        return undefined;
+      });
+      const official = grades?.status === 200 ? parseSheridanProgramGrades(grades.html) : null;
+      if (official) {
+        profile = { ...profile, ...official };
+        sources.push({
+          id: "src_ps_program_gpa" as SourceId,
+          kind: "banner_grades",
+          title: "Program cumulative GPA",
+          quote: `Program cumulative GPA: ${official.cumulativeGpa}/4`,
+          location: `${uni.portalName} · View Grades`,
+          url: urlOf(sis.programGrades),
+          observedAt: syncedAt,
+          authority: "official",
+        });
+      }
+    }
     const holdsComponent = signedOut ? undefined : (sis.holdsPage ?? sis.studentCenter);
     if (holdsComponent) {
       emit({

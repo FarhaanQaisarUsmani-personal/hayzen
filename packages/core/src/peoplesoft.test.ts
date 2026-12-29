@@ -19,6 +19,8 @@ import {
   parsePeopleSoftTerm,
   parsePeopleSoftTermGrades,
   parsePeopleSoftTermOptions,
+  parseSheridanProgramGrades,
+  parseSheridanCourseHistory,
   rankPeopleSoftTerms,
 } from "./peoplesoft.js";
 import {
@@ -973,6 +975,58 @@ it("launches Sheridan SSO through myStudentCentre and waits for campus Fluid", (
   ).toThrow(/ssoEntryUrl/);
 });
 
+it("uses Sheridan program GPA and preserves zero without inferring credits from a term", () => {
+  const html =
+    "Program Cumulative GPA" +
+    span("STATS_ENRL", "3.21") +
+    span("STATS_TERM", "2.33") +
+    span("DERIVED_SSS_GRD_SN_SSS_UNIT_DISP", "0.00") +
+    span("DERIVED_SSS_GRD_SN_SSS_UNIT_DISP2", "3.80");
+  const profile = parseSheridanProgramGrades(html);
+  expect(profile).toMatchObject({ cumulativeGpa: 3.21, professionalGpa: 0, breadthGpa: 3.8 });
+  expect(profile?.totalEarnedCredits).toBeUndefined();
+  expect(parseSheridanProgramGrades(html.replace("3.21", "4.50"))).toBeNull();
+  expect(parseSheridanProgramGrades(span("STATS_TERM", "3.33"))).toBeNull();
+});
+
+it("scores Sheridan history once per course and ignores cart and ongoing classes", () => {
+  const row = (n: number, code: string, status: string, grade: string) =>
+    span(`SSR_CLASS_BTN$${n}`, code) +
+    span(`DERIVED_SSS_HST_SSR_CLASSNAME_LONG$83$$${n}`, "Sample class") +
+    span(`DERIVED_SSR_FL_SS_MESSAGE_LONG$${n}`, n === 0 ? "Fall 2024" : "Winter 2025") +
+    span(`DERIVED_SSS_HST_CRSE_GRADE_OFF$${n}`, grade) +
+    span(`DERIVED_SSS_HST_UNT_TAKEN$${n}`, "3.00") +
+    statusIcon(`DERIVED_SSS_HST_SSR_STATUS_LONG$${n}`, status);
+  const uni = getUniversity("sheridan");
+  const courses = parseSheridanCourseHistory(
+    row(0, "TEST 10101", "Taken", "60") +
+      row(1, "TEST 10101", "Taken", "90") +
+      row(2, "TEST 10102AB", "In Progress", "") +
+      row(3, "TEST 10103", "In Cart", "") +
+      row(4, "TEST 10104", "Taken", "F") +
+      row(5, "TEST 10105", "Taken", "S") +
+      row(6, "TEST 10106", "Transfer", ""),
+    {
+      gradePoints: uni.gradePoints,
+      failingGrades: uni.failingGrades!,
+      zeroPointGrades: uni.zeroPointGrades!,
+    },
+  );
+  expect(courses).toHaveLength(5);
+  expect(courses[0]).toMatchObject({ repeatCode: "E", earnedCredits: 0, gpaHours: 0 });
+  expect(courses[1]).toMatchObject({
+    title: "Sample class",
+    finalGrade: "90",
+    earnedCredits: 3,
+    qualityPoints: 12,
+  });
+  expect(computeCgpaSummary(courses, "sheridan")).toMatchObject({
+    totalEarnedCredits: 9,
+    totalGpaHours: 6,
+    cumulativeGpa: 2,
+  });
+});
+
 describe("Fluid Academic Progress", () => {
   const headings =
     span("DERIVED_SAA_FL_SAA_DESCR80$span$0", "Semester A") +
@@ -980,6 +1034,20 @@ describe("Fluid Academic Progress", () => {
     span("DERIVED_SAA_FL_SAA_DESCR80$span$1", "Semester B");
   const first = span("DERIVED_SAA_FL_DESCR$0", "Satisfied");
   const second = span("DERIVED_SAA_FL_DESCR$1", "Not Satisfied");
+  it("reads official program percentages without treating them as credits or GPA", () => {
+    const program =
+      span("DERIVED_SAA_FL_SAA_DESCR80$3", "DEMO - Sample Program") +
+      span("DERIVED_SAA_FL_SAA_DESCR1$3", "Units Completed 50%") +
+      span("DERIVED_SAA_FL_SAA_DESCR2$3", "Courses Completed 40%");
+    const audit = parsePeopleSoftAcademicRequirements(program + headings + first + second);
+    expect(audit).toMatchObject({
+      program: "DEMO - Sample Program",
+      unitsCompletedPercent: 50,
+      coursesCompletedPercent: 40,
+    });
+    expect(audit.earnedCredits).toBeUndefined();
+    expect(audit.overallGpa).toBeUndefined();
+  });
   it("uses Sheridan SSO but reads the detailed report from the campus origin", () => {
     const uni = getUniversity("sheridan");
     expect(auditEntryUrl(uni)).toBe("https://mystudentcentre.sheridancollege.ca/");

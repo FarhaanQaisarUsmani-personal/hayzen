@@ -91,6 +91,8 @@ export interface PeopleSoftCsDriverConfig {
   readonly postedGrades?: string;
   /** The standard View My Grades page: a term list, then one page per term. Read when the two above are unset. */
   readonly termGrades?: string;
+  /** Fluid View Grades page with Sheridan's program, professional and breadth GPAs. */
+  readonly programGrades?: string;
   readonly academicProgram?: string;
   readonly progressionReport?: string;
   /** Standalone Holds component when the Student Center home page has no holds box. */
@@ -697,6 +699,8 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         // Direct component navigation shows Oracle's local login instead of Sheridan SAML.
         ssoEntryUrl: SHERIDAN_PORTAL,
         componentBase: "/psc/SHCOCP1D/EMPLOYEE/SA/c/",
+        programGrades: "SSR_STUDENT_ACAD_REC_FL.SSR_ACAD_REC_FL.GBL?Page=SSR_VWGD_GRADE_FL",
+        courseHistory: "SSR_STUDENT_ACAD_REC_FL.SSR_CRSE_HIST_FL.GBL?Page=SSR_CRSE_HIST_FL",
         classSchedule: "SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL?Page=SSR_VW_CLASS_FL&NavColl=true",
       },
       audit: {
@@ -945,7 +949,7 @@ export function registerUniversity(profile: UniversityProfile): void {
       assertComponentBase(profile.sis.componentBase, "sis.componentBase");
       if (
         profile.sis.studentCenter !== undefined ||
-        profile.sis.courseHistory ||
+        (profile.sis.courseHistory && !profile.sis.programGrades) ||
         profile.sis.examSchedule
       )
         assertComponentName(profile.sis.studentCenter, "sis.studentCenter");
@@ -955,11 +959,19 @@ export function registerUniversity(profile: UniversityProfile): void {
       if (profile.sis.examSchedule !== undefined)
         assertComponentName(profile.sis.examSchedule, "sis.examSchedule");
       if (profile.sis.courseHistory !== undefined)
-        assertComponentName(profile.sis.courseHistory, "sis.courseHistory");
+        assertComponentName(
+          profile.sis.courseHistory.replace(/\?Page=[A-Za-z0-9_]+$/, ""),
+          "sis.courseHistory",
+        );
       if (profile.sis.postedGrades !== undefined)
         assertComponentName(profile.sis.postedGrades, "sis.postedGrades");
       if (profile.sis.termGrades !== undefined)
         assertComponentName(profile.sis.termGrades, "sis.termGrades");
+      if (profile.sis.programGrades !== undefined)
+        assertComponentName(
+          profile.sis.programGrades.replace(/\?Page=[A-Za-z0-9_]+$/, ""),
+          "sis.programGrades",
+        );
       if (profile.sis.academicProgram !== undefined)
         assertComponentName(profile.sis.academicProgram, "sis.academicProgram");
       if (profile.sis.progressionReport !== undefined)

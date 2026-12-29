@@ -552,6 +552,8 @@ export const StudentProfileSchema = z.object({
     })
     .optional(),
   cumulativeGpa: z.number().min(0).max(100).optional(),
+  professionalGpa: z.number().min(0).max(4).optional(),
+  breadthGpa: z.number().min(0).max(4).optional(),
   gpaScale: z.number().positive().optional(),
   totalEarnedCredits: z.number().min(0).optional(),
   registrationWindows: z.array(z.object({ from: z.string(), beginTime: z.string() })).default([]),
@@ -570,6 +572,8 @@ export const DegreeAuditRequirementSchema = z.object({
 export type DegreeAuditRequirement = z.infer<typeof DegreeAuditRequirementSchema>;
 
 export const DegreeAuditSummarySchema = z.object({
+  unitsCompletedPercent: z.number().min(0).max(100).optional(),
+  coursesCompletedPercent: z.number().min(0).max(100).optional(),
   program: z.string().max(240).optional(),
   catalogYear: z.string().max(40).optional(),
   runDate: z.string().max(60).optional(),
