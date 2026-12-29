@@ -686,9 +686,13 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         ssoButtonPattern: "Log into SLATE",
         fiveDigitCourseCodes: true,
       },
-      // No `sis` or `audit`: myStudentCentre (campus.sheridancollege.ca/psc/SHCOCP1D/EMPLOYEE/SA/c/)
-      // serves PeopleSoft Fluid pages (*_FL.GBL) and returns "not authorized" on the Classic
-      // SA_LEARNER_SERVICES.* components that `peoplesoft_cs` parses.
+      // Manage Classes uses Fluid. Classic Student Center components are unavailable.
+      sis: {
+        driver: "peoplesoft_cs",
+        origin: "https://campus.sheridancollege.ca",
+        componentBase: "/psc/SHCOCP1D/EMPLOYEE/SA/c/",
+        classSchedule: "SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL?Page=SSR_VW_CLASS_FL&NavColl=true",
+      },
     },
     guelph: {
       id: "guelph",

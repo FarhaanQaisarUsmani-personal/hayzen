@@ -492,24 +492,28 @@ function groupDividerCells(html: string): Array<{ index: number; text: string }>
   }
 }
 
-/** Western's Fluid enrollment summary groups component rows under each course heading. */
+/** Fluid enrollment summaries group component rows under each course heading. */
 function parseFluidClassSchedule(
   page: PsPage,
   resolveCourseId: (courseCode: string) => CourseId,
 ): PeopleSoftScheduledCourse[] {
   const courses: PeopleSoftScheduledCourse[] = [];
   const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-  for (const groupId of page.idsMatching(/^win0divSSR_SBJCT_LVL1_row\$\d+$/)) {
+  for (const groupId of page.idsMatching(/^win\d+divSSR_SBJCT_LVL1_row\$\d+$/)) {
     const group = psPage(page.inner(groupId));
     const row = rowOf(groupId);
     const heading = group.text(`DERIVED_SSR_FL_SSR_SCRTAB_DTLS$${row}`);
-    const courseCode = /^[A-Z]{2,10}\s+\d{3,4}[A-Z]?\b/.exec(heading)?.[0].replace(/\s+/g, " ");
+    const prefix = /^[A-Z]{2,10}\s+\d{3,5}[A-Z]{0,2}\b/.exec(heading)?.[0];
+    const courseCode = prefix?.replace(/\s+/g, " ");
     const status = group.text(`DERIVED_SSR_FL_SSR_DRV_STAT$392$$${row}`);
-    if (!courseCode || !/^enrolled$/i.test(status)) continue;
+    if (!prefix || !courseCode || !/^enrolled$/i.test(status)) continue;
     const courseId = resolveCourseId(courseCode);
     const meetings: ClassMeeting[] = [];
     for (const id of group.idsMatching(/^DERIVED_SSR_FL_SSR_SBJ_CAT_NBR\$355\$\$\d+$/)) {
-      const component = /^Section\s+(\S+)\s+(\w+)\s+(\d+)$/i.exec(group.text(id));
+      const label = group.text(id);
+      const component = /^Section\s+(\S+)\s+(\w+)\s+(\d+)$/i.exec(label);
+      // Sheridan lists the component first, with day-first dates and no CRN.
+      const sheridan = /^(\w+)\s+-\s+Section\s+(\S+)$/i.exec(label);
       const r = rowOf(id);
       const days = group
         .text(`DERIVED_SSR_FL_SSR_DAYS1$${r}`)
@@ -519,22 +523,24 @@ function parseFluidClassSchedule(
       const times = parseTimeRange(
         group.text(`DERIVED_SSR_FL_SSR_DAYSTIMES1$${r}`).replace(/^Times:\s*/i, ""),
       );
-      if (!component || !times || times.end <= times.start) continue;
-      const [, section, kind, crn] = component;
+      const section = component?.[1] ?? sheridan?.[2];
+      const kind = component?.[2] ?? sheridan?.[1];
+      const crn = component?.[3];
+      if (!section || !kind || !times || times.end <= times.start) continue;
       const location = group.text(`DERIVED_SSR_FL_SSR_DRV_ROOM1$${r}`);
       const [rawFrom, rawTo] = group.text(`DERIVED_SSR_FL_SSR_ST_END_DT1$${r}`).split(/\s+-\s+/);
-      const startDate = parsePeopleSoftDate(rawFrom ?? "");
-      const endDate = parsePeopleSoftDate(rawTo ?? "");
+      const startDate = parsePeopleSoftDate(rawFrom ?? "", !!sheridan);
+      const endDate = parsePeopleSoftDate(rawTo ?? "", !!sheridan);
       for (const name of dayNames) {
         if (!days.includes(name.toLowerCase())) continue;
         const day = name.slice(0, 3) as Weekday;
         meetings.push({
-          id: `mtg_${crn}_${day}_${times.start.replace(":", "")}_${r}` as MeetingId,
+          id: `mtg_${crn ?? courseCode.replace(" ", "") + "_" + section}_${day}_${times.start.replace(":", "")}_${r}` as MeetingId,
           courseId,
           courseCode,
-          section: section!,
-          crn: crn!.slice(0, 24),
-          kind: meetingKind(kind!),
+          section,
+          ...(crn ? { crn: crn.slice(0, 24) } : {}),
+          kind: meetingKind(kind),
           day,
           startTime: times.start,
           endTime: times.end,
@@ -544,7 +550,7 @@ function parseFluidClassSchedule(
         });
       }
     }
-    const title = heading.replace(/^[A-Z]+\s+\d{3,4}[A-Z]?\s*/, "") || courseCode;
+    const title = heading.slice(prefix.length).trim() || courseCode;
     courses.push({ courseCode, title: title.slice(0, 240), status, meetings });
   }
   return courses;

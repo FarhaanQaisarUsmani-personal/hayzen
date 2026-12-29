@@ -48,6 +48,36 @@ const form = (
 <table role='presentation'><tr><td>${inner}</td></tr></table>
 </form></body></html>`;
 
+it.each(["12345", "12345AB"])("reads Sheridan Fluid sections for TEST %s", (number) => {
+  const html = `<div id="win6divSSR_SBJCT_LVL1_row$1">
+    ${span("DERIVED_SSR_FL_SSR_SCRTAB_DTLS$1", `TEST  ${number}   EXAMPLE CLASS`)}
+    ${span("DERIVED_SSR_FL_SSR_DRV_STAT$392$$1", "Enrolled")}
+    ${span("DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$0", "Laboratory - Section X01")}
+    ${span("DERIVED_SSR_FL_SSR_DAYS1$0", "Days: Friday")}
+    ${span("DERIVED_SSR_FL_SSR_DAYSTIMES1$0", "Times: 13:00 to 14:00")}
+    ${span("DERIVED_SSR_FL_SSR_ST_END_DT1$0", "04/01/2027 - 23/04/2027")}
+  </div>`;
+  const { courses } = parsePeopleSoftClassSchedule(html, (code) => code as CourseId);
+  expect(courses).toMatchObject([
+    {
+      courseCode: `TEST ${number}`,
+      title: "EXAMPLE CLASS",
+      meetings: [
+        {
+          section: "X01",
+          kind: "Lab",
+          day: "Fri",
+          startTime: "13:00",
+          endTime: "14:00",
+          startDate: "2027-01-04",
+          endDate: "2027-04-23",
+        },
+      ],
+    },
+  ]);
+  expect(courses[0]?.meetings[0]).not.toHaveProperty("crn");
+});
+
 it("reads Fluid lectures and labs and skips unannounced meeting times", () => {
   const component = (row: number, label: string, days: string, times: string) => `<tr>
     <td><a id="DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$${row}">${label}</a></td>
