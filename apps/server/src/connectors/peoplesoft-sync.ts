@@ -839,6 +839,20 @@ export async function syncPeopleSoftAudit(
       );
     }
     if (ctx.signal?.aborted) throw new HayzenRpcError("Unavailable", "Sync cancelled.");
+    const open = summary.requirements.filter((r) => r.status !== "complete").length;
+    const progress = [
+      summary.earnedCredits !== undefined && summary.requiredCredits !== undefined
+        ? `Units: ${summary.earnedCredits}/${summary.requiredCredits}`
+        : summary.unitsCompletedPercent !== undefined
+          ? `${summary.unitsCompletedPercent}% of units completed`
+          : undefined,
+      summary.coursesCompletedPercent !== undefined
+        ? `${summary.coursesCompletedPercent}% of courses completed`
+        : undefined,
+      `${open} requirement${open === 1 ? "" : "s"} still open.`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     await store.applyAuditSync({
       universityId,
       degreeAudit: summary,
@@ -847,7 +861,7 @@ export async function syncPeopleSoftAudit(
           id: sourceId,
           kind: "uachieve_audit",
           title: `Academic Requirements (${uni.shortName})`,
-          quote: `Units: ${summary.earnedCredits ?? "?"}/${summary.requiredCredits ?? "?"} · ${summary.requirements.filter((r) => r.status !== "complete").length} requirements still open.`,
+          quote: progress,
           location: `${uni.portalName} · My Academic Requirements`,
           url: `${audit.origin}${audit.componentBase}${audit.academicRequirements}`,
           observedAt: syncedAt,

@@ -1028,6 +1028,16 @@ it("scores Sheridan history once per course and ignores cart and ongoing classes
 });
 
 describe("Fluid Academic Progress", () => {
+  it("restores a truncated Elective at the end of a semester heading", () => {
+    const html =
+      span("DERIVED_SAA_FL_SAA_DESCR80$0", "Semester A Electiv") +
+      span("DERIVED_SAA_FL_DESCR$0", "Not Satisfied");
+    for (const report of [html, html.replace("Electiv", "Elective")]) {
+      expect(parsePeopleSoftAcademicRequirements(report).requirements).toMatchObject([
+        { title: "Semester A Elective", status: "incomplete" },
+      ]);
+    }
+  });
   const headings =
     span("DERIVED_SAA_FL_SAA_DESCR80$span$0", "Semester A") +
     span("DERIVED_SAA_FL_SAA_DESCR80$0", "Semester A") +

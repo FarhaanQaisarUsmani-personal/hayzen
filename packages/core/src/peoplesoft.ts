@@ -1199,7 +1199,7 @@ function fluidSemesterRequirements(page: PsPage): Omit<DegreeAuditSummary, "runD
     const label = field("DESCR").trim().toLowerCase().replace(/\s+/g, " ");
     if (label !== "satisfied" && label !== "not satisfied") return { requirements: [] };
     requirements.push({
-      title: title.slice(0, 240),
+      title: title.replace(/\bElectiv$/i, "Elective").slice(0, 240),
       status: label === "satisfied" ? "complete" : "incomplete",
       remainingCourses: [],
     });
