@@ -181,6 +181,14 @@ export function isPlatformSignInCompleteUrl(
     }
     case "uachieve_audit":
       if (!uni.audit) return false;
+      if (
+        uni.audit.driver === "peoplesoft_cs" &&
+        uni.sis?.driver === "peoplesoft_cs" &&
+        uni.audit.origin === uni.sis.origin &&
+        uni.sis.ssoEntryUrl &&
+        isSisHomeUrl(url, universityId)
+      )
+        return true;
       return uni.audit.driver === "peoplesoft_cs"
         ? isPeopleSoftHomeUrl(url, uni.audit.origin, uni.audit.componentBase)
         : isPortalOriginReady(url, uni.audit.origin);

@@ -528,16 +528,20 @@ describe("university grade scales", () => {
     expect(isBrightspaceHomeUrl("https://slate.sheridancollege.ca/d2l/login", "sheridan")).toBe(
       false,
     );
-    expect(configuredProvidersForUniversity("sheridan")).toEqual(["brightspace", "banner_sis"]);
+    expect(configuredProvidersForUniversity("sheridan")).toEqual([
+      "brightspace",
+      "banner_sis",
+      "uachieve_audit",
+    ]);
     expect(listUniversitySummaries().find((u) => u.id === "sheridan")).toMatchObject({
-      drivers: ["brightspace_d2l", "peoplesoft_cs"],
+      drivers: ["brightspace_d2l", "peoplesoft_cs", "peoplesoft_cs"],
       gpaMaximum: 4,
       capabilities: {
         lms: true,
         timetable: true,
         exams: false,
         officialGrades: false,
-        degreeAudit: false,
+        degreeAudit: true,
         singleSso: true,
       },
     });

@@ -699,6 +699,12 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         componentBase: "/psc/SHCOCP1D/EMPLOYEE/SA/c/",
         classSchedule: "SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL?Page=SSR_VW_CLASS_FL&NavColl=true",
       },
+      audit: {
+        driver: "peoplesoft_cs",
+        origin: SHERIDAN_SIS,
+        componentBase: "/psc/SHCOCP1D/EMPLOYEE/SA/c/",
+        academicRequirements: "SAA_STUDENT_FL.SAA_ACAD_PROG_FL.GBL?Page=SAA_ACAD_PROG_FL",
+      },
     },
     guelph: {
       id: "guelph",
@@ -984,7 +990,11 @@ export function registerUniversity(profile: UniversityProfile): void {
     else {
       assertBareOrigin(profile.audit.origin, "audit.origin");
       assertComponentBase(profile.audit.componentBase, "audit.componentBase");
-      assertComponentName(profile.audit.academicRequirements, "audit.academicRequirements");
+      const component = profile.audit.academicRequirements;
+      assertComponentName(
+        typeof component === "string" ? component.replace(/\?Page=[A-Za-z0-9_]+$/, "") : component,
+        "audit.academicRequirements",
+      );
     }
   }
   BUILTIN_UNIVERSITIES[profile.id] = profile;
@@ -1130,6 +1140,13 @@ export function sisEntryUrl(uni: UniversityProfile): string | null {
 /** Page that opens the student's degree audit (uAchieve audit list or front page, or PeopleSoft My Academic Requirements). */
 export function auditEntryUrl(uni: UniversityProfile): string | null {
   if (!uni.audit) return null;
+  if (
+    uni.audit.driver === "peoplesoft_cs" &&
+    uni.sis?.driver === "peoplesoft_cs" &&
+    uni.audit.origin === uni.sis.origin &&
+    uni.sis.ssoEntryUrl
+  )
+    return uni.sis.ssoEntryUrl;
   return uni.audit.driver === "uachieve_audit"
     ? `${uni.audit.origin}${uni.audit.entryPath ?? uni.audit.listPath}`
     : `${uni.audit.origin}${uni.audit.componentBase}${uni.audit.academicRequirements}`;

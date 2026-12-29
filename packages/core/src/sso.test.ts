@@ -53,7 +53,7 @@ describe("portalDirectRetryUrl", () => {
     const skipped: string[] = [];
     for (const uni of Object.values(UNIVERSITIES)) {
       const entries = [sisEntryUrl(uni), auditEntryUrl(uni)].filter((u): u is string => u !== null);
-      for (const entryUrl of entries) {
+      for (const entryUrl of new Set(entries)) {
         const retry = portalDirectRetryUrl(uni.id, {
           entryUrl,
           expectedOrigin: new URL(entryUrl).origin,

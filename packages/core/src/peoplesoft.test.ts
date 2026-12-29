@@ -21,7 +21,13 @@ import {
   parsePeopleSoftTermOptions,
   rankPeopleSoftTerms,
 } from "./peoplesoft.js";
-import { getUniversity, isSisHomeUrl, registerUniversity, sisEntryUrl } from "./universities.js";
+import {
+  auditEntryUrl,
+  getUniversity,
+  isSisHomeUrl,
+  registerUniversity,
+  sisEntryUrl,
+} from "./universities.js";
 import { isPlatformSignInCompleteUrl, isSsoBouncePath, isSsoLogoutUrl } from "./sso.js";
 
 // Synthetic fixtures shaped like uoCampus (PeopleSoft 9.2) server HTML: single-quoted attributes,
@@ -965,6 +971,47 @@ it("launches Sheridan SSO through myStudentCentre and waits for campus Fluid", (
   expect(() =>
     registerUniversity({ ...uni, sis: { ...sis, ssoEntryUrl: entry + "?next=x" } }),
   ).toThrow(/ssoEntryUrl/);
+});
+
+describe("Fluid Academic Progress", () => {
+  const headings =
+    span("DERIVED_SAA_FL_SAA_DESCR80$span$0", "Semester A") +
+    span("DERIVED_SAA_FL_SAA_DESCR80$0", "Semester A") +
+    span("DERIVED_SAA_FL_SAA_DESCR80$span$1", "Semester B");
+  const first = span("DERIVED_SAA_FL_DESCR$0", "Satisfied");
+  const second = span("DERIVED_SAA_FL_DESCR$1", "Not Satisfied");
+  it("uses Sheridan SSO but reads the detailed report from the campus origin", () => {
+    const uni = getUniversity("sheridan");
+    expect(auditEntryUrl(uni)).toBe("https://mystudentcentre.sheridancollege.ca/");
+    expect(uni.audit).toMatchObject({
+      origin: "https://campus.sheridancollege.ca",
+      academicRequirements: "SAA_STUDENT_FL.SAA_ACAD_PROG_FL.GBL?Page=SAA_ACAD_PROG_FL",
+    });
+    expect(
+      isPlatformSignInCompleteUrl(
+        "https://campus.sheridancollege.ca/psp/SHCOCP1D/EMPLOYEE/SA/c/NUI_FRAMEWORK.PT_LANDINGPAGE.GBL",
+        "sheridan",
+        "uachieve_audit",
+      ),
+    ).toBe(true);
+    expect(isPlatformSignInCompleteUrl(auditEntryUrl(uni)!, "sheridan", "uachieve_audit")).toBe(
+      false,
+    );
+  });
+  it("pairs semester headings with explicit statuses by row, ignoring duplicate wrappers", () => {
+    expect(parsePeopleSoftAcademicRequirements(headings + second + first).requirements).toEqual([
+      { title: "Semester A", status: "complete", remainingCourses: [] },
+      { title: "Semester B", status: "incomplete", remainingCourses: [] },
+    ]);
+  });
+  it("does not infer a status from a heading, an unmatched row or unknown text", () => {
+    for (const html of [
+      headings,
+      headings + first + span("DERIVED_SAA_FL_DESCR$2", "Satisfied"),
+      headings + first + span("DERIVED_SAA_FL_DESCR$1", "Unknown"),
+    ])
+      expect(parsePeopleSoftAcademicRequirements(html).requirements).toEqual([]);
+  });
 });
 
 describe("TMU manifest", () => {

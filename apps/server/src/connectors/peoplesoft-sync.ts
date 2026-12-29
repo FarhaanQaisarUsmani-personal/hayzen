@@ -13,6 +13,7 @@ import {
   type UniversityId,
 } from "@hayzen/contracts";
 import {
+  auditEntryUrl,
   buildPeopleSoftPostback,
   computeCgpaSummary,
   findPeopleSoftAction,
@@ -736,7 +737,11 @@ export async function syncPeopleSoftAudit(
   prevAudit: Connection | undefined,
 ): Promise<void> {
   const { uni, universityId, syncedAt, emit, store } = ctx;
-  const portal = makePortal(ctx, audit, audit.academicRequirements);
+  const portal = makePortal(
+    ctx,
+    { ...audit, ssoEntryUrl: auditEntryUrl(uni)! },
+    audit.academicRequirements,
+  );
   const save = async (
     outcome: Parameters<typeof transitionConnection>[3],
     message: string,
@@ -794,6 +799,12 @@ export async function syncPeopleSoftAudit(
     const sourceId = "src_ps_audit" as SourceId;
     const summary = parsePeopleSoftAcademicRequirements(html, sourceId);
     if (summary.requirements.length === 0) {
+      if (uni.id === "sheridan") {
+        throw new HayzenRpcError(
+          "Unavailable",
+          "No readable semester statuses found in Academic Progress. Check the report in myStudentCentre.",
+        );
+      }
       return await save(
         { kind: "connected", syncedAt, courseCount: 0 },
         "Connected to academic requirements (no report found yet).",

@@ -1081,6 +1081,30 @@ export function parsePeopleSoftStudentCenterHolds(html: string): StudentHold[] |
   }));
 }
 
+// Fluid Academic Progress lists semesters separately from the course detail grid.
+// Only use explicit status text on the same overview row. A missing status is
+// not evidence of an unmet requirement, and a partial report must not replace a full one.
+function fluidSemesterRequirements(page: PsPage): DegreeAuditRequirement[] | null {
+  const rows = new Set(page.idsMatching(/^DERIVED_SAA_FL_SAA_DESCR80\$(?:span\$)?\d+$/).map(rowOf));
+  if (!rows.size) return null;
+  if (rows.size > 60) return [];
+  const requirements: DegreeAuditRequirement[] = [];
+  for (const row of rows) {
+    const field = (name: string) =>
+      page.text(`DERIVED_SAA_FL_${name}$${row}`) || page.text(`DERIVED_SAA_FL_${name}$span$${row}`);
+    const title = field("SAA_DESCR80");
+    if (!/\bsemester\b/i.test(title)) continue;
+    const label = field("DESCR").trim().toLowerCase().replace(/\s+/g, " ");
+    if (label !== "satisfied" && label !== "not satisfied") return [];
+    requirements.push({
+      title: title.slice(0, 240),
+      status: label === "satisfied" ? "complete" : "incomplete",
+      remainingCourses: [],
+    });
+  }
+  return requirements;
+}
+
 // ── My Academic Requirements (SAA_SS_DPR_ADB, after "Expand All") ─────────────
 
 interface AdvisementEvent {
@@ -1101,6 +1125,14 @@ export function parsePeopleSoftAcademicRequirements(
   sourceId?: SourceId,
 ): DegreeAuditSummary {
   const page = psPage(html);
+  const semesters = fluidSemesterRequirements(page);
+  if (semesters !== null) {
+    return {
+      runDate: new Date().toISOString().slice(0, 10),
+      requirements: semesters,
+      ...(sourceId ? { sourceId } : {}),
+    };
+  }
   const events: AdvisementEvent[] = [];
   const push = (re: RegExp, f: (m: RegExpExecArray) => AdvisementEvent | null) => {
     for (const m of html.matchAll(new RegExp(re.source, `${re.flags.replace("g", "")}g`))) {
