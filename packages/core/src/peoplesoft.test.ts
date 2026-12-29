@@ -947,6 +947,26 @@ describe("uOttawa manifest", () => {
   });
 });
 
+it("launches Sheridan SSO through myStudentCentre and waits for campus Fluid", () => {
+  const uni = getUniversity("sheridan");
+  const entry = "https://mystudentcentre.sheridancollege.ca/";
+  const campus = "https://campus.sheridancollege.ca";
+  const home = campus + "/psp/SHCOCP1D/EMPLOYEE/SA/c/NUI_FRAMEWORK.PT_LANDINGPAGE.GBL";
+  expect(sisEntryUrl(uni)).toBe(entry);
+  expect(uni.sis?.origin).toBe(campus);
+  expect(isSisHomeUrl(entry, "sheridan")).toBe(false);
+  expect(isSisHomeUrl(home, "sheridan")).toBe(true);
+  expect(isSisHomeUrl(home.replace("/psp/", "/psc/"), "sheridan")).toBe(true);
+  expect(isSisHomeUrl(home + "?cmd=login", "sheridan")).toBe(false);
+  expect(isSisHomeUrl(home.replace(campus, "https://example.org"), "sheridan")).toBe(false);
+  const sis = uni.sis;
+  if (sis?.driver !== "peoplesoft_cs") throw new Error("expected PeopleSoft");
+  expect(() => registerUniversity(uni)).not.toThrow();
+  expect(() =>
+    registerUniversity({ ...uni, sis: { ...sis, ssoEntryUrl: entry + "?next=x" } }),
+  ).toThrow(/ssoEntryUrl/);
+});
+
 describe("TMU manifest", () => {
   const TMU = "https://sis.torontomu.ca/psc/csprd/EMPLOYEE/SA/c/";
 

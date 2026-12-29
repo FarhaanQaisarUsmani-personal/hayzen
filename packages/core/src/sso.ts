@@ -125,6 +125,9 @@ export function portalDirectRetryUrl(
   if ((opts.method ?? "GET") !== "GET" || opts.clearOriginCookiesBeforeEntry) return null;
   const direct = `${opts.expectedOrigin}${opts.path.startsWith("/") ? opts.path : `/${opts.path}`}`;
   if (opts.entryUrl === direct) return null;
+  // A direct retry cannot start Sheridan SAML and would fall back to Oracle's login form.
+  if (universityId === "sheridan" && opts.entryUrl === getUniversity(universityId).portalUrl)
+    return null;
   const idpHost = getUniversity(universityId).ssoIdpHost?.toLowerCase();
   try {
     if (idpHost && new URL(opts.entryUrl).hostname.toLowerCase() === idpHost) return null;

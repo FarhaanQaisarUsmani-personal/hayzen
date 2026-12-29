@@ -98,7 +98,8 @@ export interface PeopleSoftCsDriverConfig {
   /**
    * URL that starts single sign-on when a bare component URL does not (TMU's PeopleSoft only
    * accepts a CAS service ticket handed to its launch script). Must be on `origin` or on the
-   * university's `ssoIdpHost`; defaults to the Student Center.
+   * university's `ssoIdpHost`, except Sheridan's pinned myStudentCentre launch URL.
+   * Defaults to the Student Center.
    */
   readonly ssoEntryUrl?: string;
 }
@@ -310,6 +311,9 @@ const BENTLEY_GRADE_POINTS: Readonly<Record<string, number>> = {
 
 /** Schools that round a final percentage to a whole number before converting it to a letter. */
 const ROUNDS_FINAL_PERCENT: ReadonlySet<string> = new Set(["uottawa", "tmu", "sheridan"]);
+
+const SHERIDAN_PORTAL = "https://mystudentcentre.sheridancollege.ca/";
+const SHERIDAN_SIS = "https://campus.sheridancollege.ca";
 
 const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
   Object.create(null) as Record<string, UniversityProfile>,
@@ -659,7 +663,7 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
       domain: "sheridancollege.ca",
       brightspaceOrigin: "https://slate.sheridancollege.ca",
       portalName: "myStudentCentre",
-      portalUrl: "https://mystudentcentre.sheridancollege.ca/",
+      portalUrl: SHERIDAN_PORTAL,
       gpaMaximum: 4,
       courseExample: "INFO 16611",
       // SLATE signs in via Sheridan's Microsoft Entra tenant after clicking "Log into SLATE".
@@ -689,7 +693,9 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
       // Manage Classes uses Fluid. Classic Student Center components are unavailable.
       sis: {
         driver: "peoplesoft_cs",
-        origin: "https://campus.sheridancollege.ca",
+        origin: SHERIDAN_SIS,
+        // Direct component navigation shows Oracle's local login instead of Sheridan SAML.
+        ssoEntryUrl: SHERIDAN_PORTAL,
         componentBase: "/psc/SHCOCP1D/EMPLOYEE/SA/c/",
         classSchedule: "SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL?Page=SSR_VW_CLASS_FL&NavColl=true",
       },
@@ -959,8 +965,12 @@ export function registerUniversity(profile: UniversityProfile): void {
         const entry = new URL(profile.sis.ssoEntryUrl);
         const onSis = entry.origin === profile.sis.origin;
         const onIdp = Boolean(profile.ssoIdpHost) && entry.host === profile.ssoIdpHost;
+        const sheridanLaunch =
+          profile.id === "sheridan" &&
+          profile.sis.origin === SHERIDAN_SIS &&
+          profile.sis.ssoEntryUrl === SHERIDAN_PORTAL;
         if (
-          (!onSis && !onIdp) ||
+          (!onSis && !onIdp && !sheridanLaunch) ||
           /log-?out|(?:^|[?&])cmd=/i.test(`${entry.pathname}${entry.search}`)
         )
           throw new Error("sis.ssoEntryUrl must be a sign-in page on sis.origin or ssoIdpHost");
@@ -1128,6 +1138,14 @@ export function auditEntryUrl(uni: UniversityProfile): string | null {
 /** True when the SIS sign-in window has reached an authenticated page of this university's SIS. */
 export function isSisHomeUrl(url: string, universityId: UniversityId): boolean {
   const uni = getUniversity(universityId);
+  // Fluid can land in the portal servlet before opening a content component.
+  if (
+    uni.id === "sheridan" &&
+    uni.sis?.origin === SHERIDAN_SIS &&
+    isPeopleSoftHomeUrl(url, SHERIDAN_SIS, "/psp/SHCOCP1D/EMPLOYEE/SA/c/") &&
+    new URL(url).pathname === "/psp/SHCOCP1D/EMPLOYEE/SA/c/NUI_FRAMEWORK.PT_LANDINGPAGE.GBL"
+  )
+    return true;
   if (uni.sis?.driver === "peoplesoft_cs")
     return isPeopleSoftHomeUrl(url, uni.sis.origin, uni.sis.componentBase);
   return isBannerHomeUrl(url, universityId);
