@@ -339,6 +339,8 @@ export function isUpcomingPeopleSoftTerm(term: PeopleSoftTerm, now = new Date())
 
 /** Term shown in a component's header, e.g. "2026 Fall Term | Undergraduate | University of Ottawa". */
 function headerTerm(page: PsPage): PeopleSoftTerm | null {
+  const fluid = parsePeopleSoftTerm(page.text("TERM_VAL_TBL_DESCR"));
+  if (fluid) return fluid;
   const id = page.idsMatching(/^DERIVED_REGFRM1_SSR_STDNTKEY_DESCR/)[0];
   return id ? parsePeopleSoftTerm(page.text(id).split("|")[0] ?? "") : null;
 }
@@ -1079,6 +1081,28 @@ export function parsePeopleSoftStudentCenterHolds(html: string): StudentHold[] |
     reason: "",
     blocksRegistration: true,
   }));
+}
+
+/** Only in-progress rows are registrations. Planned and shopping-cart rows are not. */
+export function sheridanRegistrations(html: string) {
+  const page = psPage(html);
+  const titles = new Map(
+    page
+      .idsMatching(/^DERIVED_SSS_HST_SSR_CLASSNAME_LONG(?:\$\d+\$)?\$\d+$/)
+      .map((id) => [rowOf(id), id]),
+  );
+  return page.idsMatching(/^win\d+divDERIVED_SSS_HST_SSR_STATUS_LONG\$\d+$/).flatMap((id) => {
+    if (!/^in progress$/i.test((imageAlt(page.inner(id)) || page.text(id)).trim())) return [];
+    const row = rowOf(id);
+    const code = page.text(`SSR_CLASS_BTN$${row}`).trim().replace(/\s+/g, " ");
+    const term = parsePeopleSoftTerm(
+      page.text(id.replace("DERIVED_SSS_HST_SSR_STATUS_LONG", "DERIVED_SSR_FL_SS_MESSAGE_LONG")),
+    );
+    if (!term || !code || code.length > 40) return [];
+    return [
+      { term: term.label, code, name: (page.text(titles.get(row) ?? "") || code).slice(0, 240) },
+    ];
+  });
 }
 
 /** Fluid Course History includes shopping-cart and unfinished rows alongside final results. */

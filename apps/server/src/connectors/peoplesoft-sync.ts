@@ -36,6 +36,7 @@ import {
   parsePeopleSoftTermOptions,
   parseSheridanProgramGrades,
   parseSheridanCourseHistory,
+  sheridanRegistrations,
   PEOPLESOFT_SESSION_ACTION,
   PEOPLESOFT_SESSION_FIELD,
   type PeopleSoftGradingRules,
@@ -372,6 +373,7 @@ export async function syncPeopleSoftSis(
   let termCode: string | undefined;
   let nextTerm: UpcomingSisTerm | undefined;
   let nextTermSynced = true;
+  const scheduled: Array<{ term: string; code: string; name: string }> = [];
   let step = 0;
   try {
     // 1. Timetable: the current term, or the next one when the current one lists no classes.
@@ -414,6 +416,9 @@ export async function syncPeopleSoftSis(
     type Schedule = NonNullable<Awaited<ReturnType<typeof openSchedule>>>;
     const readSchedule = ({ parsed: { courses, term }, option }: Schedule) => {
       const label = termName(term?.label ?? option?.term?.label ?? "") || undefined;
+      if (label && universityId === "sheridan") {
+        for (const c of courses) scheduled.push({ term: label, code: c.courseCode, name: c.title });
+      }
       const code = term?.code ?? option?.term?.code;
       sources.push({
         id: `src_ps_sched_${code ?? "cur"}` as SourceId,
@@ -442,7 +447,14 @@ export async function syncPeopleSoftSis(
       };
     };
     const schedule = await openSchedule({ maxTerms: 2 });
-    if (!schedule && timetableOnly && !sis.postedGrades && !sis.termGrades && !sis.holdsPage) {
+    if (
+      !schedule &&
+      timetableOnly &&
+      !sis.courseHistory &&
+      !sis.postedGrades &&
+      !sis.termGrades &&
+      !sis.holdsPage
+    ) {
       throw new HayzenRpcError(
         "Unavailable",
         `Could not read class details from ${uni.portalName}.`,
@@ -708,6 +720,11 @@ export async function syncPeopleSoftSis(
     if (ctx.signal?.aborted) throw new HayzenRpcError("Unavailable", "Sync cancelled.");
     const saved = await store.applySisSync({
       universityId,
+      ...(universityId === "sheridan" && (history || scheduled.length)
+        ? {
+            registrations: [...scheduled, ...(history ? sheridanRegistrations(history.html) : [])],
+          }
+        : {}),
       meetings,
       courseTitles,
       exams,

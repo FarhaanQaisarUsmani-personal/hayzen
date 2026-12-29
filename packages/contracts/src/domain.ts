@@ -809,6 +809,16 @@ export const SemesterViewSchema = z.object({
   universityId: UniversityIdSchema,
   termLabel: z.string(),
   nextTerm: NextTermSchema.optional(),
+  /** Portal registrations are independent of LMS course shells. */
+  registrations: z
+    .array(
+      z.object({
+        term: z.string().min(1).max(80),
+        code: z.string().min(1).max(40),
+        name: z.string().min(1).max(240),
+      }),
+    )
+    .optional(),
   /** Absent for the live desk; set on a read-only historical snapshot. */
   archivedTermId: z.string().uuid().optional(),
   courses: z.array(CourseSchema),

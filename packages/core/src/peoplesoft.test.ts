@@ -21,6 +21,7 @@ import {
   parsePeopleSoftTermOptions,
   parseSheridanProgramGrades,
   parseSheridanCourseHistory,
+  sheridanRegistrations,
   rankPeopleSoftTerms,
 } from "./peoplesoft.js";
 import {
@@ -57,7 +58,7 @@ const form = (
 </form></body></html>`;
 
 it.each(["12345", "12345AB"])("reads Sheridan Fluid sections for TEST %s", (number) => {
-  const html = `<div id="win6divSSR_SBJCT_LVL1_row$1">
+  const html = `${span("TERM_VAL_TBL_DESCR", "Winter 2027")}<div id="win6divSSR_SBJCT_LVL1_row$1">
     ${span("DERIVED_SSR_FL_SSR_SCRTAB_DTLS$1", `TEST  ${number}   EXAMPLE CLASS`)}
     ${span("DERIVED_SSR_FL_SSR_DRV_STAT$392$$1", "Enrolled")}
     ${span("DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$0", "Laboratory - Section X01")}
@@ -65,7 +66,8 @@ it.each(["12345", "12345AB"])("reads Sheridan Fluid sections for TEST %s", (numb
     ${span("DERIVED_SSR_FL_SSR_DAYSTIMES1$0", "Times: 13:00 to 14:00")}
     ${span("DERIVED_SSR_FL_SSR_ST_END_DT1$0", "04/01/2027 - 23/04/2027")}
   </div>`;
-  const { courses } = parsePeopleSoftClassSchedule(html, (code) => code as CourseId);
+  const { courses, term } = parsePeopleSoftClassSchedule(html, (code) => code as CourseId);
+  expect(term?.label).toBe("Winter 2027");
   expect(courses).toMatchObject([
     {
       courseCode: `TEST ${number}`,
@@ -998,6 +1000,13 @@ it("scores Sheridan history once per course and ignores cart and ongoing classes
     span(`DERIVED_SSS_HST_UNT_TAKEN$${n}`, "3.00") +
     statusIcon(`DERIVED_SSS_HST_SSR_STATUS_LONG$${n}`, status);
   const uni = getUniversity("sheridan");
+  expect(
+    sheridanRegistrations(
+      row(1, "TEST 10102AB", "In Progress", "") +
+        row(2, "TEST 10103", "In Cart", "") +
+        row(3, "TEST 10104", "Taken", "F"),
+    ),
+  ).toEqual([{ term: "Winter 2025", code: "TEST 10102AB", name: "Sample class" }]);
   const courses = parseSheridanCourseHistory(
     row(0, "TEST 10101", "Taken", "60") +
       row(1, "TEST 10101", "Taken", "90") +
