@@ -670,6 +670,7 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         classSchedule: "SA_LEARNER_SERVICES.SSR_SSENRL_LIST.GBL",
         examSchedule: "SA_LEARNER_SERVICES.SSR_SSENRL_EXAM_L.GBL",
         courseHistory: "SA_LEARNER_SERVICES.SSS_MY_CRSEHIST.GBL",
+        academicProgram: "SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL",
       },
       audit: {
         driver: "peoplesoft_cs",

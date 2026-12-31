@@ -2646,6 +2646,20 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     { id: 1, shortname: "site-1", fullname: "SYN 123 - An example (Fall 2026)" },
     { id: 2, shortname: "INFO", fullname: "FALL 2026 Student resources" },
   ];
+  const firstProgram = `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tr><td>${[
+    "Institution - Concordia University",
+    "Career - Continuing Education",
+    "Program - Example Non-degree Program",
+    "Career - Undergraduate",
+    "Program - Bachelor of Example Studies",
+  ]
+    .map((entry, index) => psSpan(`#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S${index + 1}`, entry))
+    .join("")}</td></tr></table></div>`;
+  const changedProgram = firstProgram.replace(
+    "Bachelor of Example Studies",
+    "Bachelor of Changed Studies",
+  );
+  let programPage = firstProgram;
   const bridge: BrightspaceBridge = {
     openSignInWindow: async () => {},
     checkSession: async () => true,
@@ -2674,6 +2688,12 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
           psSpan("CRSE_TERM$0", "Fall 2025") +
           psSpan("CRSE_UNITS$0", "3") +
           psSpan("CRSE_GRADE$0", "D-");
+      } else if (o.path.includes("SSS_MY_ACAD")) {
+        expect(o.expectedOrigin).toBe("https://campus.concordia.ca");
+        expect(o.path).toBe("/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL");
+        expect(o.method).toBe("GET");
+        expect(o.body).toBeUndefined();
+        html = programPage;
       } else if (o.path.includes("SAA_SS_DPR_ADB")) {
         expect(o.expectedOrigin).toBe("https://campus.concordia.ca");
         expect(o.path).toContain("/psc/pscsprd/EMPLOYEE/SA/c/");
@@ -2713,7 +2733,12 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     const universityId = "concordia";
     await store.updateSettings({ universityId });
     const brightspace = createBrightspaceService({ store, bridge });
-    for (let i = 0; i < 2; i++) {
+    for (const page of [
+      firstProgram,
+      changedProgram.replace("Career - Continuing Education", "Career - Graduate"),
+      changedProgram.slice(0, changedProgram.indexOf("</table>")),
+    ]) {
+      programPage = page;
       await syncUniversityAll({ store, bridge, brightspace, universityId });
       const semester = await store.getSemester();
       expect(semester.termLabel).toBe("Fall 2026");
@@ -2724,6 +2749,19 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
         { courseId: "course_moodle_concordia_1", date: "2026-12-15", startTime: "09:00" },
       ]);
       expect(semester.transcript).toMatchObject([{ finalGrade: "D-", earnedCredits: 3 }]);
+      expect(semester.profile).toMatchObject({
+        program: "Bachelor of Example Studies",
+        level: "Undergraduate",
+        totalEarnedCredits: 3,
+      });
+      expect(semester.sources).toContainEqual(
+        expect.objectContaining({
+          id: "src_ps_academic_program",
+          quote: "Bachelor of Example Studies · Undergraduate",
+          authority: "official",
+          url: "https://campus.concordia.ca/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL",
+        }),
+      );
       expect(semester.degreeAudit).toMatchObject({
         requirements: [
           {

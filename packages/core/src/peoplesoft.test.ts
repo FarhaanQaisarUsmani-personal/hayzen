@@ -13,6 +13,8 @@ import {
   isUpcomingPeopleSoftTerm,
   matchesPeopleSoftComponentBase,
   parsePeopleSoftAcademicRequirements,
+  parseConcordiaAcademicProgram,
+  parsePeopleSoftAcademicProgram,
   parseConcordiaAuditCareer,
   parsePeopleSoftClassSchedule,
   parsePeopleSoftCourseHistory,
@@ -821,6 +823,110 @@ describe("PeopleSoft Student Center holds", () => {
     ).toBeNull();
     expect(
       parsePeopleSoftStudentCenterHolds(form("SSS_STUDENT_CENTER", `${link}${hold}`)),
+    ).toBeNull();
+  });
+});
+
+describe("Concordia My Academics program", () => {
+  const card = (entries: string[]) =>
+    `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tbody><tr><td>${entries.map((entry, i) => `<span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S${i + 1}">${entry}</span>`).join("")}</td></tr></tbody></table></div>`;
+  const institution = "Institution - Concordia University";
+  const continuing = [
+    "Career - Continuing Education",
+    "Program - Example non-degree program",
+    "Independent Study Pl - Example plan",
+  ];
+  const undergraduate = [
+    "Career - Undergraduate",
+    "Program - Bachelor of Example Studies",
+    "Option - Example option",
+    "Extended Credit Prog - Example extended program",
+  ];
+  const graduate = ["Career - Graduate", "Program - Master of Example Studies"];
+
+  it("reads the sole degree-bearing career in raw Classic markup with a layout label before its heading", () => {
+    for (const entries of [
+      [...continuing, ...undergraduate],
+      [...undergraduate, ...continuing],
+    ]) {
+      expect(parseConcordiaAcademicProgram(card([institution, ...entries]))).toEqual({
+        program: "Bachelor of Example Studies",
+        level: "Undergraduate",
+      });
+    }
+    expect(parseConcordiaAcademicProgram(card([institution, ...graduate, ...continuing]))).toEqual({
+      program: "Master of Example Studies",
+      level: "Graduate",
+    });
+  });
+
+  it("fails closed for ambiguous, unknown, missing, and malformed degree information", () => {
+    for (const entries of [
+      [...undergraduate, ...graduate],
+      continuing,
+      [...undergraduate, "Career - Unknown career", "Program - Example"],
+      ["Career - Undergraduate", "Program -"],
+      [...undergraduate, ...undergraduate],
+      ["Program - Example orphan"],
+      [...undergraduate, "Program - Another Example"],
+      [...undergraduate, "Program -"],
+      [...undergraduate, "Career -"],
+    ]) {
+      expect(parseConcordiaAcademicProgram(card([institution, ...entries]))).toBeNull();
+    }
+    expect(parseConcordiaAcademicProgram(card(undergraduate))).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(card(["Institution - Example University", ...undergraduate])),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(
+        card([institution, ...undergraduate]).replace("My Program", "Different Page"),
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves the Western program parser intact", () => {
+    const western =
+      '<span id="app_label">Academic Program</span><div id="win0divDERIVED_SSSACAD_HTMLAREA1"><span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S1">Career - Undergraduate (Year 2)</span><span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S2">Program - Example Faculty</span><span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S3">Degree/M - Example Degree</span></div>';
+    expect(parsePeopleSoftAcademicProgram(western)).toEqual({
+      program: "Example Degree",
+      level: "Undergraduate (Year 2)",
+      college: "Example Faculty",
+    });
+    expect(parseConcordiaAcademicProgram(western)).toBeNull();
+  });
+
+  it("does not accept partial, denied, or inactive copies of My Program", () => {
+    const html = card([institution, ...undergraduate, ...graduate]);
+    const single = card([institution, ...undergraduate]);
+    expect(parseConcordiaAcademicProgram(`<form name="win0">${single}</form>`)).toEqual({
+      program: "Bachelor of Example Studies",
+      level: "Undergraduate",
+    });
+    expect(parseConcordiaAcademicProgram(`<form name="win0">${single}`)).toBeNull();
+    expect(parseConcordiaAcademicProgram(`<form name="other">${single}</form>`)).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(html.slice(0, html.indexOf("Career - Graduate"))),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram("You are not authorized for this page" + single),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(`<script>const sample = '${single}';</script>`),
+    ).toBeNull();
+    expect(parseConcordiaAcademicProgram(`<!--${single}-->`)).toBeNull();
+  });
+
+  it("rejects a program when the second career label is malformed", () => {
+    expect(
+      parseConcordiaAcademicProgram(
+        card([
+          institution,
+          "Career - Undergraduate",
+          "Career: Continuing Education",
+          "Program - Example non-degree program",
+        ]),
+      ),
     ).toBeNull();
   });
 });
