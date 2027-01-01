@@ -3,11 +3,19 @@ import type { CourseId } from "@hayzen/contracts";
 import { computeCgpaSummary } from "./cgpa.js";
 import {
   buildPeopleSoftPostback,
+  findFluidTargetPath,
   findPeopleSoftAction,
+  findConcordiaAuditGenerateAction,
+  hasCollapsedPeopleSoftAuditSections,
+  hasConcordiaAuditCareerSelector,
   isPeopleSoftNotAuthorized,
   isPeopleSoftSessionExpired,
   isUpcomingPeopleSoftTerm,
+  matchesPeopleSoftComponentBase,
   parsePeopleSoftAcademicRequirements,
+  parseConcordiaAcademicProgram,
+  parsePeopleSoftAcademicProgram,
+  parseConcordiaAuditCareer,
   parsePeopleSoftClassSchedule,
   parsePeopleSoftCourseHistory,
   parsePeopleSoftDate,
@@ -859,7 +867,423 @@ describe("PeopleSoft Student Center holds", () => {
   });
 });
 
+describe("Concordia My Academics program", () => {
+  const card = (entries: string[]) =>
+    `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tbody><tr><td>${entries.map((entry, i) => `<span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S${i + 1}">${entry}</span>`).join("")}</td></tr></tbody></table></div>`;
+  const institution = "Institution - Concordia University";
+  const continuing = [
+    "Career - Continuing Education",
+    "Program - Example non-degree program",
+    "Independent Study Pl - Example plan",
+  ];
+  const undergraduate = [
+    "Career - Undergraduate",
+    "Program - Bachelor of Example Studies",
+    "Option - Example option",
+    "Extended Credit Prog - Example extended program",
+  ];
+  const graduate = ["Career - Graduate", "Program - Master of Example Studies"];
+
+  it("reads the sole degree-bearing career in raw Classic markup with a layout label before its heading", () => {
+    for (const entries of [
+      [...continuing, ...undergraduate],
+      [...undergraduate, ...continuing],
+    ]) {
+      expect(parseConcordiaAcademicProgram(card([institution, ...entries]))).toEqual({
+        program: "Bachelor of Example Studies",
+        level: "Undergraduate",
+      });
+    }
+    expect(parseConcordiaAcademicProgram(card([institution, ...graduate, ...continuing]))).toEqual({
+      program: "Master of Example Studies",
+      level: "Graduate",
+    });
+  });
+
+  it("fails closed for ambiguous, unknown, missing, and malformed degree information", () => {
+    for (const entries of [
+      [...undergraduate, ...graduate],
+      continuing,
+      [...undergraduate, "Career - Unknown career", "Program - Example"],
+      ["Career - Undergraduate", "Program -"],
+      [...undergraduate, ...undergraduate],
+      ["Program - Example orphan"],
+      [...undergraduate, "Program - Another Example"],
+      [...undergraduate, "Program -"],
+      [...undergraduate, "Career -"],
+    ]) {
+      expect(parseConcordiaAcademicProgram(card([institution, ...entries]))).toBeNull();
+    }
+    expect(parseConcordiaAcademicProgram(card(undergraduate))).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(card(["Institution - Example University", ...undergraduate])),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(
+        card([institution, ...undergraduate]).replace("My Program", "Different Page"),
+      ),
+    ).toBeNull();
+  });
+
+  it("leaves the Western program parser intact", () => {
+    const western =
+      '<span id="app_label">Academic Program</span><div id="win0divDERIVED_SSSACAD_HTMLAREA1"><span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S1">Career - Undergraduate (Year 2)</span><span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S2">Program - Example Faculty</span><span id="#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S3">Degree/M - Example Degree</span></div>';
+    expect(parsePeopleSoftAcademicProgram(western)).toEqual({
+      program: "Example Degree",
+      level: "Undergraduate (Year 2)",
+      college: "Example Faculty",
+    });
+    expect(parseConcordiaAcademicProgram(western)).toBeNull();
+  });
+
+  it("does not accept partial, denied, or inactive copies of My Program", () => {
+    const html = card([institution, ...undergraduate, ...graduate]);
+    const single = card([institution, ...undergraduate]);
+    expect(parseConcordiaAcademicProgram(`<form name="win0">${single}</form>`)).toEqual({
+      program: "Bachelor of Example Studies",
+      level: "Undergraduate",
+    });
+    expect(parseConcordiaAcademicProgram(`<form name="win0">${single}`)).toBeNull();
+    expect(parseConcordiaAcademicProgram(`<form name="other">${single}</form>`)).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(html.slice(0, html.indexOf("Career - Graduate"))),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram("You are not authorized for this page" + single),
+    ).toBeNull();
+    expect(
+      parseConcordiaAcademicProgram(`<script>const sample = '${single}';</script>`),
+    ).toBeNull();
+    expect(parseConcordiaAcademicProgram(`<!--${single}-->`)).toBeNull();
+  });
+
+  it("rejects a program when the second career label is malformed", () => {
+    expect(
+      parseConcordiaAcademicProgram(
+        card([
+          institution,
+          "Career - Undergraduate",
+          "Career: Continuing Education",
+          "Program - Example non-degree program",
+        ]),
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("PeopleSoft academic requirements", () => {
+  it("selects an unambiguous Concordia degree-bearing career, not continuing education", () => {
+    const selector = `<select id="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" name="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" onchange="submitAction_win0(document.win0,this.name,event)">
+      <option value="1">1 - Concordia University &gt; Undergraduate</option>
+      <option value="2">2 - Concordia University &gt; Continuing Education</option>
+      <option value="" selected>You must select a career to continue...</option>
+    </select><input type="button" id="DERIVED_SAA_DPR_SSS_PB_CHANGE" value="Generate" disabled>`;
+    expect(parseConcordiaAuditCareer(selector)).toEqual({
+      field: "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$",
+      value: "1",
+      selectAction: "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$",
+      alreadySelected: false,
+    });
+    expect(hasConcordiaAuditCareerSelector(selector)).toBe(true);
+    expect(findConcordiaAuditGenerateAction(selector)).toBeNull();
+    const enabled = selector.replace(" disabled", "");
+    expect(findConcordiaAuditGenerateAction(enabled)).toBe("DERIVED_SAA_DPR_SSS_PB_CHANGE");
+    const selected = enabled
+      .replace('value="1">', 'value="1" selected>')
+      .replace('value="" selected', 'value=""');
+    expect(parseConcordiaAuditCareer(selected)).toMatchObject({
+      alreadySelected: true,
+      selectAction: null,
+    });
+    expect(
+      parseConcordiaAuditCareer(selected.replace("Continuing Education", "Graduate")),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selected.replace("Continuing Education", "Independent")),
+    ).toBeNull();
+    expect(
+      findConcordiaAuditGenerateAction(
+        '<button id="DERIVED_SAA_DPR_SSS_PB_CHANGE">Generate Report</button>',
+      ),
+    ).toBe("DERIVED_SAA_DPR_SSS_PB_CHANGE");
+    expect(
+      findConcordiaAuditGenerateAction(
+        '<a id="DERIVED_SAA_DPR_SSS_PB_CHANGE" aria-disabled="true">Generate</a>',
+      ),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selector.replace("Continuing Education", "Graduate")),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selector.replace("Undergraduate", "Continuing Education")),
+    ).toBeNull();
+    expect(
+      findConcordiaAuditGenerateAction(
+        enabled + '<input type="button" id="DERIVED_SAA_DPR_SSS_PB_CHANGE$0" value="Generate">',
+      ),
+    ).toBeNull();
+  });
+
+  it("accepts Concordia's actual nonempty career prompt without accepting unknown careers", () => {
+    const selector = `<select id="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" name="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" onchange="addchg_win0(this);submitAction_win0(this.form,this.id);">
+      <option value="CONCUUGRD">1 - Concordia University &gt; Undergraduate</option>
+      <option value="CONCUCCCE">2 - Concordia University &gt; Continuing Education</option>
+      <option value="CONCUYMSC" selected>You must select a career to continue…</option>
+    </select>`;
+    expect(parseConcordiaAuditCareer(selector)).toMatchObject({
+      value: "CONCUUGRD",
+      alreadySelected: false,
+      selectAction: "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$",
+    });
+    const selected = selector
+      .replace('value="CONCUUGRD">', 'value="CONCUUGRD" selected>')
+      .replace('value="CONCUYMSC" selected', 'value="CONCUYMSC"');
+    expect(parseConcordiaAuditCareer(selected)).toMatchObject({
+      value: "CONCUUGRD",
+      alreadySelected: true,
+    });
+    expect(
+      parseConcordiaAuditCareer(selector.replace("continue…", "continue&hellip;")),
+    ).not.toBeNull();
+    expect(
+      parseConcordiaAuditCareer(
+        selector.replace("You must select a career to continue…", "Other career"),
+      ),
+    ).toBeNull();
+    expect(
+      parseConcordiaAuditCareer(selected.replace("Continuing Education", "Graduate")),
+    ).toBeNull();
+  });
+
+  it("retains Concordia credit-only sections without inventing an aggregate degree total", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example degree", true) +
+        section(3, 0, "Example completed elective", true) +
+        units(9, 9) +
+        section(3, 1, "Example outstanding elective (6 credits)", true) +
+        units(6, 0) +
+        reqCourse(1, "SYN 1234", "3.00", "Not Taken") +
+        section(3, 2, "Example ambiguous text", true) +
+        "<li>Units: 9 required, 3 taken, 2 needed</li>" +
+        section(3, 3, "Example nested status", true) +
+        "<p><strong><span>Not&nbsp;Satisfied:</span></strong> Complete <em>this course</em></p>" +
+        units(3, 0),
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, "src_audit" as never, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requiredCredits).toBeUndefined();
+    expect(audit.earnedCredits).toBeUndefined();
+    expect(
+      audit.requirements.map((r) => [r.title, r.status, r.requiredCredits, r.earnedCredits]),
+    ).toEqual([
+      ["Example degree · Example completed elective", "complete", 9, 9],
+      ["Example degree · Example outstanding elective (6 credits)", "incomplete", 6, 0],
+      ["Example degree · Example ambiguous text", "incomplete", undefined, undefined],
+      ["Example degree · Example nested status", "incomplete", 3, 0],
+    ]);
+    expect(audit.requirements[1]!.remainingCourses).toEqual(["SYN 1234"]);
+    expect(audit.requirements[2]!.summary).toContain("could not be verified");
+    expect(audit.requirements[3]!.summary).toBe("Complete this course");
+    const existing = parsePeopleSoftAcademicRequirements(html, "src_audit" as never);
+    expect(existing.requirements).toEqual([]);
+  });
+
+  it("reads only the Concordia report and keeps requirements past the first 60", () => {
+    const body = Array.from(
+      { length: 61 },
+      (_, i) => section(1, i, "Requirement " + i, true) + units(3, i === 60 ? 0 : 3),
+    ).join("");
+    const report = parsePeopleSoftAcademicRequirements(
+      section(1, 80, "Outside the report", true) + units(9, 9) + form("SAA_SS_DPR_ADB", body),
+      undefined,
+      { inferStatusFromCreditProgress: true },
+    );
+    expect(report.requirements[0]?.title).toBe("Requirement 0");
+    expect(report.requirements).toHaveLength(61);
+    expect(report.requirements[60]).toMatchObject({
+      title: "Requirement 60",
+      status: "incomplete",
+    });
+  });
+
+  it("does not infer completion from credits when a pending course has an unfamiliar code or a grade condition remains", () => {
+    const report = parsePeopleSoftAcademicRequirements(
+      section(1, 0, "Examples", true) +
+        section(3, 0, "Transfer", true) +
+        units(3, 3) +
+        reqCourse(1, "Transfer credit", "3.00", "In Progress") +
+        section(3, 1, "Writing", true) +
+        units(3, 3) +
+        "<p>Minimum grade of C required</p>",
+      undefined,
+      { inferStatusFromCreditProgress: true },
+    );
+    expect(report.requirements.map((r) => r.status)).toEqual(["in_progress", "incomplete"]);
+    expect(report.requirements[0]?.remainingCourses).toEqual([]);
+  });
+
+  it("never treats enrolled units or an additional unmet constraint as completed credit-only requirements", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example degree", true) +
+        section(3, 0, "Current enrollment covers the balance", true) +
+        units(6, 3) +
+        reqCourse(1, "SYN 201", "3.00", "In Progress") +
+        section(3, 1, "Current enrollment included in taken", true) +
+        units(6, 6) +
+        reqCourse(2, "SYN 202", "3.00", "In Progress") +
+        section(3, 2, "Non-unit constraint", true) +
+        units(6, 6) +
+        "<li>GPA: minimum 2.0 required, 1.0 taken</li>" +
+        section(3, 3, "Negative status in a div", true) +
+        units(6, 6) +
+        "<div>Not Satisfied - Minimum GPA not met</div>" +
+        section(3, 4, "Negative status in a span", true) +
+        units(6, 6) +
+        "<span>Status: Not Satisfied</span>" +
+        section(3, 5, "Legend", true) +
+        "<p>Shows <strong>Satisfied</strong><span> once grades post.</span></p>" +
+        units(6, 0) +
+        section(3, 6, "Four-number units unsupported", true) +
+        "<p>Not Satisfied: Example</p><li>Units: 9 required, 1 taken, 3 in progress, 5 needed</li>" +
+        section(3, 7, "Major Core Total Credits", true) +
+        units(45, 18) +
+        section(3, 8, "Total Credits", true) +
+        "<p>Not Satisfied: Example</p><li>Units: 90 required, 30 taken, 20 needed</li>",
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements.map((r) => r.status)).toEqual([
+      "in_progress",
+      "in_progress",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "incomplete",
+    ]);
+    expect(audit.requirements[6]?.requiredCredits).toBeUndefined();
+    expect(audit.requirements[8]?.requiredCredits).toBeUndefined();
+    expect(audit.earnedCredits).toBeUndefined();
+    expect(audit.requiredCredits).toBeUndefined();
+  });
+
+  it("never upgrades a requirement from course-grid status or a contradictory section status", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example degree", true) +
+        section(3, 0, "Outstanding credits", true) +
+        units(6, 3) +
+        reqCourse(1, "SYN 101", "3.00", "Taken") +
+        "<td>Satisfied</td>" +
+        section(3, 1, "Current enrollment and unmet GPA", true) +
+        units(6, 6) +
+        "<li>GPA: minimum 2.0 required, 1.0 taken</li>" +
+        reqCourse(2, "SYN 102", "3.00", "In Progress") +
+        "<td>Satisfied</td><div>Satisfied: row status</div>" +
+        section(3, 2, "Contradictory section label", true) +
+        "<p><strong>Satisfied:</strong> section label</p>" +
+        units(6, 3) +
+        section(3, 3, "Writing skills", true) +
+        "<p><strong>Satisfied:</strong> Complete writing test</p>",
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements.map((r) => r.status)).toEqual([
+      "incomplete",
+      "incomplete",
+      "incomplete",
+      "complete",
+    ]);
+    expect(audit.requirements[0]?.requiredCredits).toBe(6);
+    expect(audit.requirements[0]?.earnedCredits).toBe(3);
+    expect(audit.requirements[2]?.summary).toContain("status conflicts");
+    expect(audit.requirements[3]?.summary).toBe("Complete writing test");
+  });
+
+  it("never resolves conflicting credit lines by accepting the last or first convenient value", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example", true) +
+        section(3, 0, "Conflicting lines", true) +
+        units(6, 6) +
+        units(6, 3) +
+        units(6, 6) +
+        section(3, 1, "Complete repeated lines", true) +
+        units(6, 6) +
+        units(6, 6) +
+        section(3, 2, "Invalid before valid", true) +
+        "<li>Units: 6 required, 3 taken, 0 needed</li>" +
+        units(6, 6) +
+        section(3, 3, "Conflicting explicit status", true) +
+        "<p>Satisfied: Example</p>" +
+        units(6, 6) +
+        units(6, 3),
+    );
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements.map((r) => r.status)).toEqual([
+      "incomplete",
+      "complete",
+      "incomplete",
+      "incomplete",
+    ]);
+    expect(audit.requirements.map((r) => r.earnedCredits)).toEqual([
+      undefined,
+      6,
+      undefined,
+      undefined,
+    ]);
+    expect(audit.requirements[0]?.summary).toContain("could not be verified");
+  });
+
+  it("considers every pagination range and ignores non-report content after the form", () => {
+    const html =
+      form(
+        "SAA_SS_DPR_ADB",
+        section(1, 0, "Example", true) +
+          section(3, 0, "Multiple ranges", true) +
+          units(6, 0) +
+          "<span>1-1 OF 1</span><span>1-1 OF 3</span>" +
+          reqCourse(1, "SYN 101", "3.00", "Not Taken") +
+          section(3, 1, "Completed", true) +
+          units(6, 6) +
+          "<script>const ignored = '<li>GPA: not satisfied</li><li>Units: 6 required, 0 taken, 6 needed</li> 1-10 OF 100';</script><style>/* <li>Minimum: not satisfied</li> */</style>",
+      ) + "<p>Not Satisfied: report legend after the form</p>";
+    const audit = parsePeopleSoftAcademicRequirements(html, undefined, {
+      inferStatusFromCreditProgress: true,
+    });
+    expect(audit.requirements[0]?.summary).toContain("listed courses may be incomplete");
+    expect(audit.requirements[1]?.status).toBe("complete");
+  });
+
+  it("notes potentially incomplete course options without treating client-side pagination as omitted rows", () => {
+    const html = form(
+      "SAA_SS_DPR_ADB",
+      section(1, 0, "Example", true) +
+        units(6, 0) +
+        "<span>1-1 OF 2</span>" +
+        reqCourse(1, "SYN 101", "3.00", "Not Taken"),
+    );
+    const parse = (text: string) =>
+      parsePeopleSoftAcademicRequirements(text, undefined, { inferStatusFromCreditProgress: true })
+        .requirements[0];
+    expect(parse(html)?.summary).toContain("listed courses may be incomplete");
+    expect(
+      parse(html.replace("</form>", reqCourse(2, "SYN 102", "3.00", "Not Taken") + "</form>"))
+        ?.summary,
+    ).not.toContain("listed courses may be incomplete");
+    expect(hasCollapsedPeopleSoftAuditSections(section(3, 0, "Example", false))).toBe(true);
+    expect(hasCollapsedPeopleSoftAuditSections(section(3, 0, "Example", true))).toBe(false);
+  });
+
   it("lists leaf requirements under their group with units and the courses still open", () => {
     const audit = parsePeopleSoftAcademicRequirements(REQUIREMENTS, "src_audit" as never);
     expect(audit.runDate).toBe("2026-11-21");
@@ -886,6 +1310,30 @@ describe("PeopleSoft academic requirements", () => {
       ["Advisement Report Summary · Total Units Summary - 120 units", "incomplete", 45, 120, []],
     ]);
     expect(audit.requirements[1]!.summary).toBe("Satisfy the requirement at the 2000 level");
+  });
+
+  it("reads academic requirements with double-quoted attributes, including apostrophes", () => {
+    const single = parsePeopleSoftAcademicRequirements(REQUIREMENTS, "src_audit" as never);
+    const double = REQUIREMENTS.replace(
+      /\b(id|name|title|class|type|value|action)=\s*'([^']*)'/g,
+      (_all, name: string, value: string) => name + '="' + value + '"',
+    );
+    expect(double).toContain('id="CRSE_NAME$span$1"');
+    expect(parsePeopleSoftAcademicRequirements(double, "src_audit" as never)).toEqual(single);
+
+    const reordered = double.replaceAll(
+      /(title="[^"]*") (name="DERIVED_SAA_DPR_GROUPBOX[^"]*")/g,
+      '$2 class="section" $1',
+    );
+    expect(reordered).not.toBe(double);
+    expect(parsePeopleSoftAcademicRequirements(reordered, "src_audit" as never)).toEqual(single);
+
+    const apostrophe = double.replaceAll("Elective Courses", "Students' Elective Courses");
+    expect(
+      parsePeopleSoftAcademicRequirements(apostrophe).requirements.some((r) =>
+        r.title.includes("Students' Elective Courses"),
+      ),
+    ).toBe(true);
   });
 });
 
@@ -1263,4 +1711,164 @@ describe("parsePeopleSoftClassSchedule on hostile input", () => {
       ["82", 1, 1],
     ]);
   });
+});
+
+describe("PeopleSoft Fluid multi-window and Academic Records", () => {
+  it("recognizes PeopleSoft (40,20) component authorization errors and dynamic window suffixes", () => {
+    expect(
+      isPeopleSoftNotAuthorized(
+        "<div>You are not authorized to access this component. (40,20)</div>",
+      ),
+    ).toBe(true);
+    expect(
+      matchesPeopleSoftComponentBase(
+        "/psc/ps_9/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_MD_SP_FL.GBL",
+        "/psc/ps/EMPLOYEE/SA/c/",
+      ),
+    ).toBe(true);
+    expect(
+      matchesPeopleSoftComponentBase(
+        "/psc/ps_19/EMPLOYEE/SA/c/SSR_STUDENT_ACAD_REC_FL.SSR_MD_ACAD_REC_FL.GBL",
+        "/psc/ps/EMPLOYEE/SA/c/",
+      ),
+    ).toBe(true);
+    expect(
+      matchesPeopleSoftComponentBase(
+        "/psc/ps_newwin/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL",
+        "/psc/ps/EMPLOYEE/SA/c/",
+      ),
+    ).toBe(true);
+    expect(
+      matchesPeopleSoftComponentBase(
+        "/psc/ps_evil/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_MD_SP_FL.GBL",
+        "/psc/ps/EMPLOYEE/SA/c/",
+      ),
+    ).toBe(false);
+    expect(
+      matchesPeopleSoftComponentBase(
+        "/psp/ps/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_MD_SP_FL.GBL",
+        "/psc/ps/EMPLOYEE/SA/c/",
+      ),
+    ).toBe(false);
+  });
+
+  it("extracts Fluid detail targets and Fluid clickable term picker rows", () => {
+    const shell = `<iframe src="https://studenterp.example.invalid/psc/ps_19/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL?Page=SSR_CRSE_HIST_FL&amp;NavColl=true"></iframe>`;
+    expect(findFluidTargetPath(shell, "SSR_CRSE_HIST_FL")).toBe(
+      "/psc/ps_19/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_COMPONENT_FL.GBL?Page=SSR_CRSE_HIST_FL&NavColl=true",
+    );
+
+    const picker = `<form name="win0">
+      <tr id="SSR_CSTRMPRV_VW$0_row_0"><td>Winter 2026</td></tr>
+      <tr id="SSR_CSTRMPRV_VW$0_row_1"><td>Fall 2025</td></tr>
+    </form>`;
+    expect(parsePeopleSoftTermOptions(picker)).toEqual([
+      {
+        radioName: "",
+        value: "0",
+        action: "SSR_CSTRMPRV_VW$0_row_0",
+        label: "Winter 2026",
+        term: { season: "winter", year: 2026, code: "20261", label: "Winter 2026" },
+      },
+      {
+        radioName: "",
+        value: "1",
+        action: "SSR_CSTRMPRV_VW$0_row_1",
+        label: "Fall 2025",
+        term: { season: "fall", year: 2025, code: "20259", label: "Fall 2025" },
+      },
+    ]);
+  });
+
+  it("parses Fluid Course History ps_grid-flex tables with Seneca grading rules", () => {
+    const html = `<table class="ps_grid-flex" id="SSR_CRSE_HIST$scroll$0">
+      <thead><tr><th>Course</th><th>Description</th><th>Term</th><th>Grade</th><th>Units</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr class="ps_grid-row"><td>IPC144</td><td>Intro to C</td><td>Fall 2025</td><td>A+</td><td>3.00</td><td>Taken</td></tr>
+        <tr class="ps_grid-row"><td>ULI101</td><td>Intro to UNIX</td><td>Fall 2025</td><td>B+</td><td>3.00</td><td>Taken</td></tr>
+        <tr class="ps_grid-row"><td>COM101</td><td>Communicating Across Contexts</td><td>Fall 2025</td><td>DNC</td><td>3.00</td><td>Taken</td></tr>
+        <tr class="ps_grid-row"><td>MAT101</td><td>Applied Math</td><td>Fall 2025</td><td>DNA</td><td>3.00</td><td>Taken</td></tr>
+        <tr class="ps_grid-row"><td>WTP100</td><td>Work Term Prep</td><td>Fall 2025</td><td>SAT</td><td>1.00</td><td>Taken</td></tr>
+        <tr class="ps_grid-row"><td>OOP244</td><td>Object Oriented Programming</td><td>Winter 2026</td><td></td><td>3.00</td><td>In Progress</td></tr>
+      </tbody>
+    </table>`;
+    const rows = parsePeopleSoftCourseHistory(html, {
+      gradePoints: { "A+": 4, A: 4, "B+": 3.5, B: 3, "C+": 2.5, C: 2, "D+": 1.5, D: 1, F: 0 },
+      failingGrades: ["F", "DNA", "DNC", "UN"],
+      zeroPointGrades: ["DNA"],
+      creditGrades: ["SAT"],
+    });
+    expect(rows).toHaveLength(5);
+    expect(
+      rows.map((r) => [r.courseCode, r.finalGrade, r.earnedCredits, r.gpaHours, r.qualityPoints]),
+    ).toEqual([
+      ["IPC 144", "A+", 3, 3, 12],
+      ["ULI 101", "B+", 3, 3, 10.5],
+      ["COM 101", "DNC", 0, 0, 0],
+      ["MAT 101", "DNA", 0, 3, 0],
+      ["WTP 100", "SAT", 1, 0, 0],
+    ]);
+  });
+
+  it("parses Fluid class schedules with compact course codes and abbreviated days", () => {
+    const html = `<div id="win0divSSR_SBJCT_LVL1_row$0">
+      <h2><a id="DERIVED_SSR_FL_SSR_SCRTAB_DTLS$0">IPC144 - Intro to Programming</a></h2>
+      ${span("DERIVED_SSR_FL_SSR_DRV_STAT$392$$0", "Enrolled")}
+      <table><tbody><tr>
+        <td><a id="DERIVED_SSR_FL_SSR_SBJ_CAT_NBR$355$$0">Section NAA LEC 2412</a></td>
+        <td>${span("DERIVED_SSR_FL_SSR_ST_END_DT1$0", "2026/01/05 - 2026/04/17")}</td>
+        <td>${span("DERIVED_SSR_FL_SSR_DAYS1$0", "MoWe")}${span("DERIVED_SSR_FL_SSR_DAYSTIMES1$0", "9:50AM - 11:35AM")}</td>
+        <td>${span("DERIVED_SSR_FL_SSR_DRV_ROOM1$0", "Newnham B2050")}</td>
+      </tr></tbody></table>
+    </div>`;
+    const parsed = parsePeopleSoftClassSchedule(
+      html,
+      (c) => `course_${c.replace(" ", "")}` as CourseId,
+    );
+    expect(parsed.courses).toHaveLength(1);
+    expect(parsed.courses[0]).toMatchObject({
+      courseCode: "IPC 144",
+      title: "Intro to Programming",
+    });
+    expect(
+      parsed.courses[0]!.meetings.map((m) => [m.day, m.startTime, m.endTime, m.location]),
+    ).toEqual([
+      ["Mon", "09:50", "11:35", "Newnham B2050"],
+      ["Wed", "09:50", "11:35", "Newnham B2050"],
+    ]);
+  });
+
+  it(
+    "stays linear in findFluidTargetPath on hostile HTML and excludes Fluid repeat prior attempts",
+    { timeout: 2_000 },
+    () => {
+      const hostile = "/psc/a".repeat(25_000);
+      expect(findFluidTargetPath(hostile, "SSR_CRSE_HIST_FL")).toBeNull();
+
+      const dupHtml = `<div>
+        <span id="SSR_CRSE_HIST_FL_CRSE_NAME$0">IPC144</span>
+        <span id="DERIVED_SSR_FL_SSR_CRSE_DESCR$0">IPC144</span>
+        <span id="SSR_CRSE_INFO_V_SSR_TERM_DESCR$0">Fall 2025</span>
+        <span id="SSR_CRSE_INFO_V_CRSE_GRADE_OFF$0">A</span>
+        <span id="SSR_CRSE_INFO_V_UNT_TAKEN$0">3.00</span>
+      </div>`;
+      const rules = {
+        gradePoints: { "A+": 4, A: 4, F: 0 },
+        failingGrades: ["F"],
+        zeroPointGrades: [],
+      };
+      expect(parsePeopleSoftCourseHistory(dupHtml, rules)).toHaveLength(1);
+
+      const gridHtml = `<table class="ps_grid-flex">
+        <tr><th>Course</th><th>Description</th><th>Term</th><th>Grade</th><th>Units</th><th>Repeat</th></tr>
+        <tr><td>IPC144</td><td>Intro to C</td><td>Fall 2024</td><td>F</td><td>3.00</td><td>R - Prior attempt</td></tr>
+        <tr><td>IPC144</td><td>Intro to C</td><td>Winter 2025</td><td>A</td><td>3.00</td><td></td></tr>
+      </table>`;
+      const gridRows = parsePeopleSoftCourseHistory(gridHtml, rules);
+      expect(gridRows.map((r) => [r.finalGrade, r.earnedCredits, r.gpaHours])).toEqual([
+        ["F", 0, 0],
+        ["A", 3, 3],
+      ]);
+    },
+  );
 });

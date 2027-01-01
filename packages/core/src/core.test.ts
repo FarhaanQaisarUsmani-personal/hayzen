@@ -434,18 +434,28 @@ describe("university grade scales", () => {
     const uni = getUniversity("concordia");
     expect(() => registerUniversity(uni)).not.toThrow();
     expect(listUniversitySummaries().find((u) => u.id === uni.id)).toMatchObject({
-      drivers: ["moodle_lms", "peoplesoft_cs"],
+      drivers: ["moodle_lms", "peoplesoft_cs", "peoplesoft_cs"],
       capabilities: {
         lms: true,
         timetable: true,
         exams: true,
         officialGrades: true,
-        degreeAudit: false,
+        degreeAudit: true,
         singleSso: false,
       },
     });
-    expect(configuredProvidersForUniversity(uni.id)).toEqual(["brightspace", "banner_sis"]);
+    expect(configuredProvidersForUniversity(uni.id)).toEqual([
+      "brightspace",
+      "banner_sis",
+      "uachieve_audit",
+    ]);
+    expect(uni.audit).toMatchObject({
+      driver: "peoplesoft_cs",
+      origin: "https://campus.concordia.ca",
+      academicRequirements: "SA_LEARNER_SERVICES.SAA_SS_DPR_ADB.GBL",
+    });
     expect(uni.lms).toMatchObject({ driver: "moodle_lms", timeZone: "America/Toronto" });
+    expect(uni.sis).toMatchObject({ academicProgram: "SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL" });
     expect(lmsHomeUrl(uni)).toBe("https://moodle.concordia.ca/moodle/my/");
     expect(isSessionLmsHomeUrl(lmsHomeUrl(uni), uni)).toBe(true);
     expect(isSessionLmsHomeUrl("https://moodle.concordia.ca/my/", uni)).toBe(false);

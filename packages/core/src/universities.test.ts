@@ -1,10 +1,12 @@
 import type { TranscriptCourse } from "@hayzen/contracts";
 import { describe, expect, it } from "vitest";
-import { computeCgpaSummary, simulateCgpa } from "./cgpa.js";
-import { selectCurrentTermCourses } from "./courses.js";
+import { parseCanvasCourses } from "./canvas.js";
+import { computeCgpaSummary, isFailingGrade, simulateCgpa } from "./cgpa.js";
+import { findCourseByCode, selectCurrentTermCourses } from "./courses.js";
 import { parsePeopleSoftCourseHistory } from "./peoplesoft.js";
 import {
   getUniversity,
+  isSessionLmsHomeUrl,
   listUniversitySummaries,
   lmsHomeUrl,
   registerUniversity,
@@ -136,6 +138,127 @@ it("runs Spring from May to August at a school that also has a Winter term", () 
   expect(running(school, "Winter 2027", "2027-02-10")).toBe(true);
 });
 
+it("offers UW Seattle through Canvas with its numeric 4.0 scale and quarters", () => {
+  const uw = getUniversity("washington");
+  expect(uw.id).toBe("washington");
+  if (uw.lms?.driver !== "canvas_lms") throw new Error("UW runs Canvas");
+  expect(() => registerUniversity(uw)).not.toThrow();
+  expect(isSessionLmsHomeUrl("https://canvas.uw.edu/?login_success=1", uw)).toBe(true);
+  expect(isSessionLmsHomeUrl("https://canvas.uw.edu/login/saml", uw)).toBe(false);
+  expect(listUniversitySummaries().find((u) => u.id === "washington")).toMatchObject({
+    drivers: ["canvas_lms"],
+    gpaMaximum: 4,
+    capabilities: { lms: true, timetable: false, officialGrades: false, degreeAudit: false },
+  });
+
+  // 4.0 to 0.7 in steps of 0.1, and 0.0. No letters, and nothing between.
+  const grades = Object.keys(uw.gradePoints);
+  expect(grades).toHaveLength(35);
+  expect([grades[0], grades[33], grades[34]]).toEqual(["4.0", "0.7", "0.0"]);
+  expect(grades.every((g) => uw.gradePoints[g] === Number(g))).toBe(true);
+  expect(universityLetterGrade(95, uw.id)).toBeNull();
+
+  // (3.7 × 5 + 2.4 × 5 + 0.7 × 3 + 0.0 × 2) / 15 = 2.17. The 0.0 counts in the GPA but earns no credit.
+  const planned = [
+    [5, "3.7"],
+    [5, "2.4"],
+    [3, "0.7"],
+    [2, "0.0"],
+    [3, "0.6"],
+    [3, "NS"],
+    [3, "CR"],
+  ] as const;
+  expect(
+    simulateCgpa(
+      [],
+      planned.map(([credits, expectedGrade]) => ({ credits, expectedGrade })),
+      uw.id,
+    ),
+  ).toMatchObject({
+    projectedGpa: 2.17,
+    projectedTotalCredits: 13,
+    unmappedGrades: ["0.6", "NS", "CR"],
+  });
+
+  // Numerically equal forms ("4", "3", "0", "3.70") match the table without rounding invalid ones ("3.75").
+  expect(
+    simulateCgpa(
+      [],
+      [
+        { credits: 5, expectedGrade: "4" },
+        { credits: 5, expectedGrade: "3.70" },
+        { credits: 3, expectedGrade: "3" },
+        { credits: 2, expectedGrade: "0" },
+        { credits: 3, expectedGrade: "3.75" },
+      ],
+      uw.id,
+    ),
+  ).toMatchObject({
+    projectedGpa: 3.17,
+    projectedTotalCredits: 13,
+    unmappedGrades: ["3.75"],
+  });
+  expect(isFailingGrade("0", uw)).toBe(true);
+  expect(isFailingGrade("0.00", uw)).toBe(true);
+
+  // Spring quarter is over by late July, unlike at a school whose Spring runs May to August.
+  expect(["2027-04-10", "2027-07-20"].map((day) => running(uw, "Spring 2027", day))).toEqual([
+    true,
+    false,
+  ]);
+  expect(running(uw, "Autumn 2026", "2026-10-10")).toBe(true);
+
+  const courses = parseCanvasCourses(
+    [
+      "MATH 126 A",
+      "CSE 142 B",
+      "E E 215 A",
+      "Q SCI 381 A",
+      "L ARCH 300 A",
+      "INFO 200 A",
+      "POL S 202 A",
+      "FRENCH 101 A",
+      "EDC&I 201 A",
+    ].map((course_code, i) => ({
+      id: i + 1,
+      course_code,
+      name: "Synthetic Course",
+      term: { name: "Winter 2027" },
+    })),
+    { ...uw.lms, universityId: uw.id },
+  );
+  expect(courses.map((c) => c.course.code)).toEqual([
+    "MATH 126",
+    "CSE 142",
+    "E E 215",
+    "Q SCI 381",
+    "L ARCH 300",
+    "INFO 200",
+    "POL S 202",
+    "FRENCH 101",
+    "EDC&I 201",
+  ]);
+  expect(
+    findCourseByCode(
+      courses.map((c) => c.course),
+      "INFO 200",
+    )?.code,
+  ).toBe("INFO 200");
+  expect(
+    findCourseByCode(
+      courses.map((c) => c.course),
+      "L ARCH 300",
+    )?.code,
+  ).toBe("L ARCH 300");
+  expect(
+    findCourseByCode(
+      courses.map((c) => c.course),
+      "E E 215",
+    )?.code,
+  ).toBe("E E 215");
+  expect(courses[0]?.tz).toBe("America/Los_Angeles");
+});
+
 it("leaves the grades and terms of the first seven schools as they were", () => {
   const marks = [100, 90, 85, 80, 77, 75, 73, 70, 67, 65, 63, 60, 57, 55, 53, 50, 40, 0];
   const ids = ["carleton", "uottawa", "uiuc", "tmu", "utoronto", "yorku", "ontariotechu"];
@@ -168,4 +291,53 @@ it("leaves the grades and terms of the first seven schools as they were", () => 
       "ontariotechu /4.3: A+ A+ A A- B+ B B B- C+ C C C D D D D F F | A+=4.3 A=4 A-=3.7 B+=3.3 B=3 B-=2.7 C+=2.3 C=2 D=1 F=0",
     ]
   `);
+});
+
+it("offers Seneca Polytechnic through Blackboard Ultra and Fluid PeopleSoft Student Home", () => {
+  const seneca = getUniversity("seneca");
+  expect(seneca.id).toBe("seneca");
+  expect(() => registerUniversity(seneca)).not.toThrow();
+  expect(lmsHomeUrl(seneca)).toBe("https://learn.senecapolytechnic.ca/ultra/");
+  expect(isSessionLmsHomeUrl("https://learn.senecapolytechnic.ca/ultra/course", seneca)).toBe(true);
+  expect(
+    isSessionLmsHomeUrl(
+      "https://learn.senecapolytechnic.ca/auth-saml/saml/login?apId=_1910_1",
+      seneca,
+    ),
+  ).toBe(false);
+  expect(listUniversitySummaries().find((u) => u.id === "seneca")).toMatchObject({
+    drivers: ["blackboard_lms", "peoplesoft_cs"],
+    gpaMaximum: 4,
+    capabilities: {
+      lms: true,
+      timetable: true,
+      officialGrades: true,
+      degreeAudit: false,
+      singleSso: true,
+    },
+  });
+  expect(universityLetterGrade(92, "seneca")).toBe("A+");
+  expect(universityLetterGrade(84, "seneca")).toBe("A");
+  expect(universityLetterGrade(76, "seneca")).toBe("B+");
+  expect(universityLetterGrade(49.9, "seneca")).toBe("F");
+  // A+ and A both equal 4.0; DNA counts as 0.0; DNC and SAT stay out of the GPA.
+  expect(
+    simulateCgpa(
+      [],
+      [
+        { credits: 3, expectedGrade: "A+" },
+        { credits: 3, expectedGrade: "A" },
+        { credits: 3, expectedGrade: "B+" },
+        { credits: 3, expectedGrade: "DNA" },
+        { credits: 3, expectedGrade: "DNC" },
+        { credits: 1, expectedGrade: "SAT" },
+      ],
+      "seneca",
+    ),
+  ).toMatchObject({
+    gpaScale: 4,
+    projectedGpa: 2.88, // (12 + 12 + 10.5 + 0) / 12
+    projectedTotalCredits: 9,
+    unmappedGrades: ["DNC", "SAT"],
+  });
 });

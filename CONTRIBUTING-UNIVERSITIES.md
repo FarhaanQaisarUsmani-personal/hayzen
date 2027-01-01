@@ -2,11 +2,11 @@
 
 Hayzen is designed so any student from any university can add first-class support for their school — often in **under 40 lines of TypeScript** — because most universities run on a small set of shared platforms:
 
-| Layer                                                                  | Supported Reusable Drivers                                  | Examples                                                                                                                                                                                                    |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **LMS** (courses, live grades, assignments, quizzes, syllabi)          | `brightspace_d2l`, `canvas_lms` _(Moodle drivers welcome!)_ | Brightspace: Carleton, uOttawa, Waterloo, McGill, TMU, Queen's, Sheridan, Guelph, Western, Bentley. Canvas: UIUC, U of T, Ontario Tech                                                                      |
-| **SIS** (weekly timetable, rooms, official grades, CGPA, holds, exams) | `ellucian_banner_ssb`, `peoplesoft_cs`                      | Banner: Carleton Central, McGill Minerva, Dalhousie, MUN. PeopleSoft Campus Solutions: uOttawa uoCampus, TMU MyServiceHub, Western Student Center, Waterloo Quest, and many schools with a "Student Center" |
-| **Degree Audit** (remaining graduation requirements, major CGPA)       | `uachieve_audit`, `peoplesoft_cs`                           | uAchieve: Carleton myAudit, UIUC. PeopleSoft "My Academic Requirements": uOttawa                                                                                                                            |
+| Layer                                                                  | Supported Reusable Drivers                                      | Examples                                                                                                                                                                                                                     |
+| ---------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **LMS** (courses, live grades, assignments, quizzes, syllabi)          | `brightspace_d2l`, `canvas_lms`, `blackboard_lms`, `moodle_lms` | Brightspace: Carleton, uOttawa, Waterloo, McGill, TMU, Queen's, Sheridan, Guelph, Western, Bentley, McMaster. Canvas: UIUC, U of T, Ontario Tech, UW Seattle. Blackboard Ultra: Seneca. Moodle: York, Concordia              |
+| **SIS** (weekly timetable, rooms, official grades, CGPA, holds, exams) | `ellucian_banner_ssb`, `peoplesoft_cs`                          | Banner: Carleton Central, McGill Minerva, Dalhousie, MUN. PeopleSoft Campus Solutions: uOttawa uoCampus, TMU MyServiceHub, Western Student Center, Waterloo Quest, McMaster Mosaic, and many schools with a "Student Center" |
+| **Degree Audit** (remaining graduation requirements, major CGPA)       | `uachieve_audit`, `peoplesoft_cs`                               | uAchieve: Carleton myAudit, UIUC. PeopleSoft "My Academic Requirements": uOttawa                                                                                                                                             |
 
 ## How Single-SSO Works
 
@@ -55,6 +55,7 @@ that earn credit without counting in it. If opening the Student Center directly 
 set `sis.ssoEntryUrl` to the link your portal opens (see the `tmu` entry). If the semester after Fall is
 called Spring rather than Winter, set `semesters: ["Spring", "Summer", "Fall"]`. If your school runs both
 Winter and Spring, set `semesters: ["Winter", "Spring", "Fall"]`: Hayzen then treats Spring as May to August.
+A school on quarters lists all four, with Autumn as `"Fall"` (see the `washington` entry).
 
 If the student portal needs its own sign-in after the LMS, set `separateSisSignIn: true` (see the `western` entry).
 An expired LMS session then does not stop the portal from syncing. On PeopleSoft, also set `sis.holdsPage`: Hayzen

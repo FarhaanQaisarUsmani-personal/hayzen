@@ -26,6 +26,8 @@ export interface EnrollmentCandidate {
   readonly code: string;
   /** A catalog code verified by the school's enrollment parser. */
   readonly catalogCode?: string;
+  /** School-specific term when a raw label means a different season on this campus. */
+  readonly academicTerm?: ParsedAcademicTerm;
   readonly name: string;
   readonly term: string;
   readonly canAccess: boolean;
@@ -157,6 +159,19 @@ const LEVEL_LETTER_CODE_RE =
 export function extractLevelLetterCourseCode(text: string): string | null {
   const m = text.match(LEVEL_LETTER_CODE_RE);
   return m ? `${m[1]} ${m[2]}`.toUpperCase() : null;
+}
+
+const LEADING_THREE_DIGIT_CODE_RE =
+  /^\s*([A-Z][A-Z&]{1,7}|[A-Z][A-Z&]{0,5}\s+[A-Z][A-Z&]{0,5})\s+(\d{3})(?=$|[^A-Za-z0-9])/;
+
+/**
+ * Extract a leading subject and three-digit course number, including spaced, ampersand, longer, or
+ * otherwise filtered subjects (UW: `"Q SCI 381 A"`, `"L ARCH 300 A"`, `"INFO 200 A"`, `"E E 215 A"`).
+ * Used only for schools whose manifest sets `leadingThreeDigitCode`.
+ */
+export function extractLeadingThreeDigitCourseCode(text: string): string | null {
+  const m = text.match(LEADING_THREE_DIGIT_CODE_RE);
+  return m ? `${m[1]!.replace(/\s+/g, " ")} ${m[2]}` : null;
 }
 
 /** Letters, then five digits with an optional designation letter; a glued lab or section is left out. */
@@ -325,6 +340,26 @@ export function extractWesternCourseCode(text: string): string | null {
     if (NON_SUBJECT_PREFIXES.has(subject!) && !WESTERN_ACADEMIC_PREFIXES.has(subject!)) continue;
     if (/^20[23]\d$/.test(number!)) continue;
     return `${subject} ${number}`;
+  }
+  return null;
+}
+
+/**
+ * McMaster course numbers: "COMPSCI 2ME3", "MATH 1A03", "KINESIOL 1AA3".
+ * Multi-term parts keep their A/B suffix.
+ */
+export const MCMASTER_COURSE_PATTERN = "([A-Z][A-Z&]{1,7})[\\s_*-]?(\\d[A-Z][A-Z0-9]\\d{1,2}[AB]?)";
+
+export function extractMcMasterCourseCode(text: string): string | null {
+  const re = new RegExp(
+    "(?:^|[^A-Za-z0-9&])" + MCMASTER_COURSE_PATTERN + "(?=$|[^A-Za-z0-9])",
+    "g",
+  );
+  // Avenue writes some subjects with mixed case ("CompSci 2XB3").
+  for (const m of text.toUpperCase().matchAll(re)) {
+    const subject = m[1]!;
+    if (NON_SUBJECT_PREFIXES.has(subject) && subject !== "INFO" && subject !== "COOP") continue;
+    return subject + " " + m[2]!;
   }
   return null;
 }
@@ -743,6 +778,7 @@ export function extractRegisteredCourseCodes(input: {
 
 function getEnrollmentTerm(e: EnrollmentCandidate): ParsedAcademicTerm | null {
   return (
+    e.academicTerm ??
     parseAcademicTerm(e.rawName ?? "") ??
     parseAcademicTerm(e.rawCode ?? "") ??
     parseAcademicTerm(e.term) ??

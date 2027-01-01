@@ -7,6 +7,7 @@ import {
   gradeTone,
   plannedGrade,
   recordDate,
+  showAuditStatistic,
 } from "./degree";
 
 describe("plannedGrade", () => {
@@ -60,6 +61,22 @@ describe("empty degree page", () => {
     expect(emptyAuditMessage(carleton, false)).toContain("appears here once");
     expect(emptyAuditMessage(carleton, true)).toContain("no completed audit was found");
     expect(emptyDegreeMessage(carleton)).toContain("degree audit");
+  });
+});
+
+describe("showAuditStatistic", () => {
+  it("hides absent Concordia audit totals while preserving reported values, including zero", () => {
+    const concordia = getUniversity("concordia");
+    expect(showAuditStatistic(concordia, undefined)).toBe(false);
+    expect(showAuditStatistic(concordia, 0)).toBe(true);
+    expect(showAuditStatistic(concordia, 3.5)).toBe(true);
+  });
+
+  it("preserves the existing placeholder behavior for other universities", () => {
+    expect(showAuditStatistic(getUniversity("carleton"), undefined)).toBe(true);
+    expect(showAuditStatistic(getUniversity("mcmaster"), undefined)).toBe(true);
+    expect(showAuditStatistic(getUniversity("uiuc"), undefined)).toBe(false);
+    expect(showAuditStatistic(getUniversity("uiuc"), 0)).toBe(true);
   });
 });
 

@@ -62,7 +62,7 @@ To connect later, or to sign in again:
 
    Select **Concordia University (Montreal)**, click **LOGIN** on [Moodle](https://moodle.concordia.ca/moodle/my/) and sign in with your Concordia account. Then click **Sign in again** beside **SIS Portal** to connect the Student Centre separately.
    - **Moodle** syncs active courses and due or closing dates on your timeline. Submitted work may disappear from the timeline. Moodle grades and files do not sync.
-   - **Student Centre** syncs your weekly timetable and official grades from My Course History. Between terms, look for the upcoming schedule on **Today** or open a week in that term on **Calendar**. Degree requirements do not sync.
+   - **Student Centre** syncs your weekly timetable and official grades from My Course History. It also syncs your declared program when My Academics lists a single undergraduate or graduate career with one program. Between terms, look for the upcoming schedule on **Today** or open a week in that term on **Calendar**. The degree audit uses the same Student Centre session to generate and expand the Academic Requirements Report for an unambiguous undergraduate or graduate career. Only the reported requirements and explicit credit progress are imported. Overall credit totals and GPA remain blank when not available in the report. Confirm graduation eligibility with your academic advisor.
    - **Exam dates** are experimental. Hayzen checks My Exam Schedule, but no exams were posted during testing. Confirm your dates in the Student Centre.
 
    GPA projections use Concordia's undergraduate 4.3 scale. Hayzen leaves percentages unconverted because the university calendar lists no common cutoffs.
@@ -95,6 +95,23 @@ To connect later, or to sign in again:
    - **Brightspace** (`brightspace.bentley.edu`) — active courses, assignments, quizzes, live gradebook, announcements, and course content files
 
    Your Workday Student timetable, official grades and academic progress do not sync yet. Projected letter grades and GPA use Bentley's undergraduate 4.0 scale (A from 95%, D- from 60%; no A+). A syllabus can set different ranges, so check each course's.
+
+   At the **University of Washington (Seattle)**, sign in with your UW NetID. Hayzen syncs:
+   - **Canvas** (`canvas.uw.edu`) — active courses, assignment deadlines, your submissions and released grades, and announcements
+
+   Your MyUW schedule, exams and official grades, and your degree audit, do not sync yet. UW has no campus-wide percentage scale, so Hayzen shows percentages without converting them to a grade. GPA projections use UW's undergraduate numeric grades (4.0 to 0.7, and 0.0).
+
+   At **Seneca Polytechnic**, sign in with your Seneca Microsoft account. Hayzen syncs:
+   - **Learn@Seneca** (Blackboard Learn Ultra at `learn.senecapolytechnic.ca`) — active courses, gradebook deadlines, released grades, overall coursework totals, and announcements
+   - **Student Home** (`studenterp.senecapolytechnic.ca`) — Fluid class schedule and Academic Records course history
+
+   Projected letter grades and GPA use Seneca's 4.0 scale (A+ from 90% and A from 80% both equal 4.0; no minus grades; DNA counts as 0.0, while DNC, SAT, and UN stay out of the GPA).
+
+   At **McMaster University**, sign in with your McMaster Microsoft account. Hayzen syncs:
+   - **Avenue to Learn** (Brightspace at `avenue.cllmcmaster.ca`) — active courses, assignments, quizzes, live gradebook, announcements, and course content files
+   - **Mosaic** — class schedule, exam schedule, official course history, holds and Academic Advisement Report
+
+   Projected letter grades and GPA use McMaster's undergraduate 12-point scale (A+ from 90%, D- from 50%). P, CR, COM and T earn credit outside the GPA.
 
 ### Import a York timetable
 

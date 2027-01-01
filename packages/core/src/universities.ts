@@ -1,3 +1,4 @@
+import { matchesPeopleSoftComponentBase } from "./peoplesoft.js";
 import { isSupportedTimezone } from "./time.js";
 import type {
   PlatformDriverKind,
@@ -10,6 +11,11 @@ export interface BrightspaceDriverConfig {
   readonly origin: string;
   /** Optional text pattern of the SSO button on /d2l/login so Hayzen can auto-initiate SAML. */
   readonly ssoButtonPattern?: string;
+  /**
+   * Separate HTTPS sign-in page that starts the university's SSO, when the Brightspace login page
+   * itself does not (McMaster's Avenue to Learn front page).
+   */
+  readonly ssoEntryUrl?: string;
   /**
    * Brightspace role ids whose classlist entries name the course instructor (they differ per school).
    * Sync asks only for these roles, so classmates are never read; leave unset to skip the lookup.
@@ -28,6 +34,8 @@ export interface CanvasDriverConfig {
   readonly skipTerms?: ReadonlyArray<string>;
   /** Four-digit course numbers end in a level letter that is part of the code (Ontario Tech: "CSCI 1060U"). */
   readonly courseLevelLetter?: boolean;
+  /** Leading subject (including spaces or longer abbreviations) plus a three-digit number (UW: "Q SCI 381", "E E 215"). */
+  readonly leadingThreeDigitCode?: boolean;
 }
 
 export interface MoodleDriverConfig {
@@ -38,6 +46,13 @@ export interface MoodleDriverConfig {
   readonly timeZone: string;
   /** Use a leading course code and dated term in Moodle titles to match the SIS timetable. */
   readonly courseDetailsInTitle?: boolean;
+}
+
+export interface BlackboardDriverConfig {
+  readonly driver: "blackboard_lms";
+  readonly origin: string;
+  /** Default IANA zone for due dates reported by Blackboard Learn. */
+  readonly timeZone: string;
 }
 
 export interface BannerSsbDriverConfig {
@@ -147,8 +162,8 @@ export interface UniversityProfile {
   /** Subjects that count in neither the average nor the credits, so projections leave them out (Waterloo: PD). */
   readonly uncountedSubjects?: ReadonlyArray<string>;
   /**
-   * Semesters the school runs, for naming the next one (default: Winter, Summer and Fall). Listing both Winter and
-   * Spring means Spring runs May to August.
+   * Semesters the school runs, for naming the next one (default: Winter, Summer and Fall). Listing Winter and
+   * Spring without Summer means Spring runs May to August; a school on quarters lists all four.
    */
   readonly semesters?: ReadonlyArray<"Winter" | "Spring" | "Summer" | "Fall">;
   /**
@@ -163,7 +178,11 @@ export interface UniversityProfile {
   readonly separateSisSignIn?: boolean;
   /** Western's personal exam schedule uses a separate One Experience session. */
   readonly examPortalUrl?: string;
-  readonly lms?: BrightspaceDriverConfig | CanvasDriverConfig | MoodleDriverConfig;
+  readonly lms?:
+    | BrightspaceDriverConfig
+    | CanvasDriverConfig
+    | MoodleDriverConfig
+    | BlackboardDriverConfig;
   readonly sis?: SisDriverConfig;
   readonly audit?: AuditDriverConfig;
 }
@@ -308,6 +327,44 @@ const BENTLEY_GRADE_POINTS: Readonly<Record<string, number>> = {
   "D+": 1.3,
   D: 1,
   "D-": 0.7,
+  F: 0,
+};
+
+/**
+ * UW gives numbers, not letters: 4.0 down to 0.7 in steps of 0.1, then 0.0 (0.1 to 0.6 become 0.0).
+ * https://www.washington.edu/students/gencat/front/Grading_Sys.html
+ */
+const UW_GRADE_POINTS: Readonly<Record<string, number>> = Object.fromEntries(
+  [...Array.from({ length: 34 }, (_, i) => (40 - i) / 10), 0].map((n) => [n.toFixed(1), n]),
+);
+
+/** Seneca Polytechnic's 4.0 grading scale: A+ and A are both 4.0, and there are no minus grades. */
+const SENECA_GRADE_POINTS: Readonly<Record<string, number>> = {
+  "A+": 4,
+  A: 4,
+  "B+": 3.5,
+  B: 3,
+  "C+": 2.5,
+  C: 2,
+  "D+": 1.5,
+  D: 1,
+  F: 0,
+};
+
+/** McMaster undergraduate 12-point scale: https://registrar.mcmaster.ca/exams-grades/grades/ */
+const MCMASTER_GRADE_POINTS: Readonly<Record<string, number>> = {
+  "A+": 12,
+  A: 11,
+  "A-": 10,
+  "B+": 9,
+  B: 8,
+  "B-": 7,
+  "C+": 6,
+  C: 5,
+  "C-": 4,
+  "D+": 3,
+  D: 2,
+  "D-": 1,
   F: 0,
 };
 
@@ -619,6 +676,13 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
         classSchedule: "SA_LEARNER_SERVICES.SSR_SSENRL_LIST.GBL",
         examSchedule: "SA_LEARNER_SERVICES.SSR_SSENRL_EXAM_L.GBL",
         courseHistory: "SA_LEARNER_SERVICES.SSS_MY_CRSEHIST.GBL",
+        academicProgram: "SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL",
+      },
+      audit: {
+        driver: "peoplesoft_cs",
+        origin: "https://campus.concordia.ca",
+        componentBase: "/psc/pscsprd/EMPLOYEE/SA/c/",
+        academicRequirements: "SA_LEARNER_SERVICES.SAA_SS_DPR_ADB.GBL",
       },
     },
     ontariotechu: {
@@ -871,6 +935,130 @@ const BUILTIN_UNIVERSITIES: Record<string, UniversityProfile> = Object.assign(
       },
       // No `sis` or `audit`: Bentley runs Workday Student, which has no driver yet.
     },
+    washington: {
+      id: "washington",
+      name: "University of Washington (Seattle)",
+      shortName: "UW Seattle",
+      domain: "uw.edu",
+      portalName: "MyUW",
+      portalUrl: "https://my.uw.edu/",
+      gpaMaximum: 4,
+      courseExample: "MATH 126",
+      semesters: ["Winter", "Spring", "Summer", "Fall"],
+      // Canvas redirects straight to the UW NetID sign-in page.
+      ssoIdpHost: "idp.u.washington.edu",
+      // UW sets no campus-wide percentage scale; each instructor maps percentages to the 4.0 scale.
+      letterGrades: [],
+      gradePoints: UW_GRADE_POINTS,
+      // NS (not satisfactory) and NC (no credit) earn no credit and stay out of the GPA.
+      failingGrades: ["0.0", "NS", "NC"],
+      lms: {
+        driver: "canvas_lms",
+        origin: "https://canvas.uw.edu",
+        timeZone: "America/Los_Angeles",
+        leadingThreeDigitCode: true,
+      },
+      // No `sis` or `audit`: MyUW and MyPlan are UW's own systems, which no driver reads.
+    },
+    seneca: {
+      id: "seneca",
+      name: "Seneca Polytechnic",
+      shortName: "Seneca",
+      domain: "senecapolytechnic.ca",
+      portalName: "Student Home",
+      portalUrl: "https://students.senecapolytechnic.ca/",
+      gpaMaximum: 4,
+      courseExample: "IPC 144",
+      // Learn@Seneca and Student Home both sign in through Seneca's Microsoft Entra tenant.
+      ssoIdpHost: "login.microsoftonline.com",
+      letterGrades: [
+        ["A+", 90],
+        ["A", 80],
+        ["B+", 75],
+        ["B", 70],
+        ["C+", 65],
+        ["C", 60],
+        ["D+", 55],
+        ["D", 50],
+      ],
+      gradePoints: SENECA_GRADE_POINTS,
+      // DNA (Did Not Attend) counts as 0.0 in the GPA; DNC (Did Not Complete) and UN earn no credit and stay out of it.
+      failingGrades: ["F", "DNA", "DNC", "UN"],
+      zeroPointGrades: ["DNA"],
+      creditGrades: ["SAT"],
+      lms: {
+        driver: "blackboard_lms",
+        origin: "https://learn.senecapolytechnic.ca",
+        timeZone: "America/Toronto",
+      },
+      // Student Home runs PeopleSoft Campus Solutions Fluid behind an F5 /my.policy gateway.
+      // Classic SA_LEARNER_SERVICES.* components return (40,20) "not authorized"; Fluid navigation URLs are used instead.
+      sis: {
+        driver: "peoplesoft_cs",
+        origin: "https://studenterp.senecapolytechnic.ca",
+        componentBase: "/psc/ps/EMPLOYEE/SA/c/",
+        ssoEntryUrl:
+          "https://studenterp.senecapolytechnic.ca/psc/ps/EMPLOYEE/SA/c/SSR_STUDENT_FL.SSR_MD_SP_FL.GBL?Action=U&MD=Y&GMenu=SSR_STUDENT_FL&GComp=SSR_START_PAGE_FL&GPage=SSR_START_PAGE_FL&scname=CS_SSR_MANAGE_CLASSES_NAV",
+        classSchedule:
+          "SSR_STUDENT_FL.SSR_MD_SP_FL.GBL?Action=U&MD=Y&GMenu=SSR_STUDENT_FL&GComp=SSR_START_PAGE_FL&GPage=SSR_START_PAGE_FL&scname=CS_SSR_MANAGE_CLASSES_NAV",
+        courseHistory:
+          "SSR_STUDENT_ACAD_REC_FL.SSR_MD_ACAD_REC_FL.GBL?Action=U&MD=Y&GMenu=SSR_STUDENT_ACAD_REC_FL&GComp=SSR_ACADREC_NAV_FL&GPage=SCC_START_PAGE_FL&scname=CS_SSR_ACADEMIC_RECORDS_FL",
+      },
+    },
+    mcmaster: {
+      id: "mcmaster",
+      name: "McMaster University",
+      shortName: "McMaster",
+      domain: "mcmaster.ca",
+      // avenue.mcmaster.ca is the public login page; Brightspace itself is on avenue.cllmcmaster.ca.
+      brightspaceOrigin: "https://avenue.cllmcmaster.ca",
+      portalName: "Mosaic",
+      portalUrl: "https://mosaic.mcmaster.ca/",
+      gpaMaximum: 12,
+      courseExample: "COMPSCI 2ME3",
+      // Both Avenue to Learn and Mosaic redirect to McMaster's Microsoft Entra tenant.
+      ssoIdpHost: "login.microsoftonline.com",
+      letterGrades: [
+        ["A+", 90],
+        ["A", 85],
+        ["A-", 80],
+        ["B+", 77],
+        ["B", 73],
+        ["B-", 70],
+        ["C+", 67],
+        ["C", 63],
+        ["C-", 60],
+        ["D+", 57],
+        ["D", 53],
+        ["D-", 50],
+      ],
+      gradePoints: MCMASTER_GRADE_POINTS,
+      // Completed courses and transfer credit stay out of the GPA. P and CR are defaults.
+      creditGrades: ["COM", "T"],
+      lms: {
+        driver: "brightspace_d2l",
+        origin: "https://avenue.cllmcmaster.ca",
+        // /d2l/login links back to avenue.mcmaster.ca, whose "Login with Office 365" link starts SAML.
+        ssoEntryUrl: "https://avenue.mcmaster.ca/login.php",
+      },
+      sis: {
+        driver: "peoplesoft_cs",
+        // McMaster UTS sends students to csprd.mcmaster.ca.
+        origin: "https://csprd.mcmaster.ca",
+        componentBase: "/psc/prcsprd/EMPLOYEE/SA/c/",
+        studentCenter: "SA_LEARNER_SERVICES.SSS_STUDENT_CENTER.GBL",
+        classSchedule: "SA_LEARNER_SERVICES.SSR_SSENRL_LIST.GBL",
+        courseHistory: "SA_LEARNER_SERVICES.SSS_MY_CRSEHIST.GBL",
+        // Mosaic's custom My Exam Schedule; students are not authorized for the standard component.
+        examSchedule: "MCM_CUSTOM_MENU.MCM_DTB_PTT.GBL",
+      },
+      audit: {
+        driver: "peoplesoft_cs",
+        origin: "https://csprd.mcmaster.ca",
+        componentBase: "/psc/prcsprd/EMPLOYEE/SA/c/",
+        academicRequirements: "SA_LEARNER_SERVICES.SAA_SS_DPR_ADB.GBL",
+      },
+    },
   },
 );
 
@@ -928,6 +1116,22 @@ export function registerUniversity(profile: UniversityProfile): void {
   )
     throw new Error("examPortalUrl must be Western's personal exam schedule URL.");
   if (profile.lms) assertHttpsUrl(profile.lms.origin, "lms.origin");
+  if (profile.lms?.driver === "brightspace_d2l" && profile.lms.ssoEntryUrl !== undefined) {
+    assertHttpsUrl(profile.lms.ssoEntryUrl, "lms.ssoEntryUrl");
+    const entry = new URL(profile.lms.ssoEntryUrl);
+    const onDomain =
+      entry.hostname === profile.domain || entry.hostname.endsWith("." + profile.domain);
+    if (
+      (entry.origin !== profile.lms.origin && !onDomain) ||
+      (onDomain && entry.port) ||
+      entry.username ||
+      entry.password ||
+      /log-?out/i.test(entry.pathname + entry.search)
+    )
+      throw new Error(
+        "lms.ssoEntryUrl must be a sign-in page on the LMS origin or university domain",
+      );
+  }
   if (profile.lms && profile.lms.driver !== "brightspace_d2l") {
     assertBareOrigin(profile.lms.origin, "lms.origin");
     if (!isSupportedTimezone(profile.lms.timeZone))
@@ -949,8 +1153,8 @@ export function registerUniversity(profile: UniversityProfile): void {
       assertComponentBase(profile.sis.componentBase, "sis.componentBase");
       if (
         profile.sis.studentCenter !== undefined ||
-        (profile.sis.courseHistory && !profile.sis.programGrades) ||
-        profile.sis.examSchedule
+        profile.sis.examSchedule ||
+        (profile.sis.courseHistory && !profile.sis.ssoEntryUrl)
       )
         assertComponentName(profile.sis.studentCenter, "sis.studentCenter");
       assertComponentName(profile.sis.classSchedule.split("?", 1)[0], "sis.classSchedule");
@@ -958,11 +1162,13 @@ export function registerUniversity(profile: UniversityProfile): void {
         throw new Error("sis.classSchedule must be a PeopleSoft component with an optional query.");
       if (profile.sis.examSchedule !== undefined)
         assertComponentName(profile.sis.examSchedule, "sis.examSchedule");
-      if (profile.sis.courseHistory !== undefined)
-        assertComponentName(
-          profile.sis.courseHistory.replace(/\?Page=[A-Za-z0-9_]+$/, ""),
-          "sis.courseHistory",
-        );
+      if (profile.sis.courseHistory !== undefined) {
+        assertComponentName(profile.sis.courseHistory.split("?", 1)[0], "sis.courseHistory");
+        if (/[#\\\p{Cc}]|[?&]cmd=/iu.test(profile.sis.courseHistory))
+          throw new Error(
+            "sis.courseHistory must be a PeopleSoft component with an optional query.",
+          );
+      }
       if (profile.sis.postedGrades !== undefined)
         assertComponentName(profile.sis.postedGrades, "sis.postedGrades");
       if (profile.sis.termGrades !== undefined)
@@ -1068,9 +1274,15 @@ export function listUniversitySummaries(): UniversityManifestSummary[] {
   });
 }
 
-/** A school with both Winter and Spring runs Spring from May to August; elsewhere it may start in January. */
+/**
+ * A school with Winter and Spring but no Summer runs Spring from May to August. Elsewhere it may start in January,
+ * and on quarters (all four listed) it ends in June.
+ */
 export function springStartsInMay(uni: UniversityProfile): boolean {
-  return Boolean(uni.semesters?.includes("Winter") && uni.semesters.includes("Spring"));
+  const { semesters } = uni;
+  return Boolean(
+    semesters?.includes("Winter") && semesters.includes("Spring") && !semesters.includes("Summer"),
+  );
 }
 
 /** Letter for a percentage, or null when the school has no common percentage cutoffs. */
@@ -1096,18 +1308,22 @@ export function lmsOrigin(uni: UniversityProfile): string {
   return uni.lms && !isBrightspaceLms(uni) ? uni.lms.origin : (uni.brightspaceOrigin ?? "");
 }
 
-export function lmsName(uni: UniversityProfile): "Canvas" | "Moodle" | "Brightspace" {
+export function lmsName(
+  uni: UniversityProfile,
+): "Canvas" | "Moodle" | "Blackboard" | "Brightspace" {
   if (uni.lms?.driver === "canvas_lms") return "Canvas";
+  if (uni.lms?.driver === "blackboard_lms") return "Blackboard";
   return uni.lms?.driver === "moodle_lms" ? "Moodle" : "Brightspace";
 }
 
 export function lmsHomeUrl(uni: UniversityProfile): string {
   if (uni.lms?.driver === "canvas_lms") return `${uni.lms.origin}/courses`;
+  if (uni.lms?.driver === "blackboard_lms") return `${uni.lms.origin}/ultra/`;
   if (uni.lms?.driver === "moodle_lms") return `${uni.lms.origin}${uni.lms.basePath ?? ""}/my/`;
   return `${lmsOrigin(uni)}/d2l/home`;
 }
 
-/** A Canvas or Moodle home page on the configured origin. Only an API call proves the session. */
+/** A Canvas, Moodle, or Blackboard home page on the configured origin. Only an API call proves the session. */
 export function isSessionLmsHomeUrl(url: string, uni: UniversityProfile): boolean {
   try {
     const parsed = new URL(url);
@@ -1116,6 +1332,11 @@ export function isSessionLmsHomeUrl(url: string, uni: UniversityProfile): boolea
     if (parsed.protocol !== "https:" || parsed.origin !== lms.origin) return false;
     if (lms.driver === "canvas_lms")
       return /^\/(?:courses(?:\/\d+)?\/?|dashboard\/?)?$/.test(parsed.pathname);
+    if (lms.driver === "blackboard_lms")
+      return (
+        /^\/ultra(?:\/|$)/.test(parsed.pathname) ||
+        /^\/webapps\/portal\/execute\/tabs\/tabAction$/.test(parsed.pathname)
+      );
     const base = lms.basePath ?? "";
     return (
       parsed.pathname.startsWith(base) &&
@@ -1187,7 +1408,7 @@ export function isPeopleSoftHomeUrl(url: string, origin: string, componentBase: 
     return (
       parsed.protocol === "https:" &&
       parsed.origin === new URL(origin).origin &&
-      parsed.pathname.startsWith(componentBase) &&
+      matchesPeopleSoftComponentBase(parsed.pathname, componentBase) &&
       !/(?:^|[?&])cmd=(?:login|logout)\b/i.test(parsed.search)
     );
   } catch {

@@ -15,6 +15,7 @@ import {
 } from "@hayzen/contracts";
 import { projectAcademicSnapshot } from "./backup/academic-snapshot.js";
 import { createBrightspaceService } from "./brightspace/sync.js";
+import { syncPeopleSoftAudit } from "./connectors/peoplesoft-sync.js";
 import { syncUniversityAll } from "./connectors/university-sync.js";
 import type {
   AiService,
@@ -90,7 +91,10 @@ function makeWorkingBrightspaceJsonHandler(onCall?: (path: string) => void) {
       };
     }
     if (path.includes("/enrollments/myenrollments/")) {
-      const nowYear = new Date().getFullYear();
+      const now = new Date();
+      const nowYear = now.getFullYear();
+      const month = now.getMonth();
+      const season = month < 4 ? "Winter" : month < 8 ? "Summer" : "Fall";
       return {
         status: 200,
         isJson: true,
@@ -101,14 +105,14 @@ function makeWorkingBrightspaceJsonHandler(onCall?: (path: string) => void) {
             {
               OrgUnit: {
                 Id: 100001,
-                Name: `SYNTH 1001 A Synthetic Course Fall ${nowYear}`,
+                Name: `SYNTH 1001 A Synthetic Course ${season} ${nowYear}`,
                 Code: `SYNTH1001A_${nowYear}`,
               },
               Access: {
                 IsActive: true,
                 CanAccess: true,
-                StartDate: `${nowYear}-09-01T00:00:00Z`,
-                EndDate: `${nowYear}-12-20T00:00:00Z`,
+                StartDate: new Date(now.getTime() - 20 * 86_400_000).toISOString(),
+                EndDate: new Date(now.getTime() + 20 * 86_400_000).toISOString(),
               },
             },
           ],
@@ -2645,6 +2649,20 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     { id: 1, shortname: "site-1", fullname: "SYN 123 - An example (Fall 2026)" },
     { id: 2, shortname: "INFO", fullname: "FALL 2026 Student resources" },
   ];
+  const firstProgram = `<div id="win0divDERIVED_SSSACAD_SSR_GROUP5"><span class="PSTEXT">Example layout label</span><span class="PSTEXT">My Program</span><table id="ACE_DERIVED_SSSACAD_SSR_GROUP5"><tr><td>${[
+    "Institution - Concordia University",
+    "Career - Continuing Education",
+    "Program - Example Non-degree Program",
+    "Career - Undergraduate",
+    "Program - Bachelor of Example Studies",
+  ]
+    .map((entry, index) => psSpan(`#ICSetFieldSSS_MY_ACAD.TREECNTRLFIELD1.S${index + 1}`, entry))
+    .join("")}</td></tr></table></div>`;
+  const changedProgram = firstProgram.replace(
+    "Bachelor of Example Studies",
+    "Bachelor of Changed Studies",
+  );
+  let programPage = firstProgram;
   const bridge: BrightspaceBridge = {
     openSignInWindow: async () => {},
     checkSession: async () => true,
@@ -2673,6 +2691,43 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
           psSpan("CRSE_TERM$0", "Fall 2025") +
           psSpan("CRSE_UNITS$0", "3") +
           psSpan("CRSE_GRADE$0", "D-");
+      } else if (o.path.includes("SSS_MY_ACAD")) {
+        expect(o.expectedOrigin).toBe("https://campus.concordia.ca");
+        expect(o.path).toBe("/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL");
+        expect(o.method).toBe("GET");
+        expect(o.body).toBeUndefined();
+        html = programPage;
+      } else if (o.path.includes("SAA_SS_DPR_ADB")) {
+        expect(o.expectedOrigin).toBe("https://campus.concordia.ca");
+        expect(o.path).toContain("/psc/pscsprd/EMPLOYEE/SA/c/");
+        const post = new URLSearchParams(o.body);
+        const action = post.get("ICAction");
+        const component =
+          "https://campus.concordia.ca/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SAA_SS_DPR_ADB.GBL";
+        const form = (state: string, inner: string) =>
+          `<form name="win0" action="${component}"><input type="hidden" name="ICStateNum" value="${state}">${inner}</form>`;
+        const selector = (selected: boolean) =>
+          `<p>Select Institution / Career</p><select name="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" id="DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$" onchange="addchg_win0(this);submitAction_win0(this.form,this.id);"><option value="CONCUUGRD" ${selected ? "selected" : ""}>1 - Concordia University &gt; Undergraduate</option><option value="CONCUCCCE">2 - Concordia University &gt; Continuing Education</option><option value="CONCUYMSC" ${selected ? "" : "selected"}>You must select a career to continue…</option></select><input type="button" id="DERIVED_SAA_DPR_SSS_PB_CHANGE" value="Generate">`;
+        if (!action) {
+          html = form("3", selector(false));
+        } else if (action === "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$") {
+          expect(post.get("ICStateNum")).toBe("3");
+          expect(post.get("DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$")).toBe("CONCUUGRD");
+          html = form("4", selector(true));
+        } else if (action === "DERIVED_SAA_DPR_SSS_PB_CHANGE") {
+          expect(post.get("ICStateNum")).toBe("4");
+          expect(post.get("DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$")).toBe("CONCUUGRD");
+          html = form(
+            "5",
+            '<input type="button" id="DERIVED_SAA_DPR_SSS_EXPAND_ALL" value="Expand All">',
+          );
+        } else {
+          expect(action).toBe("DERIVED_SAA_DPR_SSS_EXPAND_ALL");
+          expect(post.get("ICStateNum")).toBe("5");
+          html =
+            '<a title="Collapse section Example credits" name="DERIVED_SAA_DPR_GROUPBOX1$0"></a>' +
+            "<ul><li>Units: 90 required, 30 taken, 60 needed</li></ul>";
+        }
       }
       return { status: 200, html, finalUrl: o.expectedOrigin + o.path, redirectedToSso: false };
     },
@@ -2681,7 +2736,12 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
     const universityId = "concordia";
     await store.updateSettings({ universityId });
     const brightspace = createBrightspaceService({ store, bridge });
-    for (let i = 0; i < 2; i++) {
+    for (const page of [
+      firstProgram,
+      changedProgram.replace("Career - Continuing Education", "Career - Graduate"),
+      changedProgram.slice(0, changedProgram.indexOf("</table>")),
+    ]) {
+      programPage = page;
       await syncUniversityAll({ store, bridge, brightspace, universityId });
       const semester = await store.getSemester();
       expect(semester.termLabel).toBe("Fall 2026");
@@ -2692,12 +2752,251 @@ it("keeps Concordia's Moodle work while importing next term's schedule and offic
         { courseId: "course_moodle_concordia_1", date: "2026-12-15", startTime: "09:00" },
       ]);
       expect(semester.transcript).toMatchObject([{ finalGrade: "D-", earnedCredits: 3 }]);
+      expect(semester.profile).toMatchObject({
+        program: "Bachelor of Example Studies",
+        level: "Undergraduate",
+        totalEarnedCredits: 3,
+      });
+      expect(semester.sources).toContainEqual(
+        expect.objectContaining({
+          id: "src_ps_academic_program",
+          quote: "Bachelor of Example Studies · Undergraduate",
+          authority: "official",
+          url: "https://campus.concordia.ca/psc/pscsprd/EMPLOYEE/SA/c/SA_LEARNER_SERVICES.SSS_MY_ACAD.GBL",
+        }),
+      );
+      expect(semester.degreeAudit).toMatchObject({
+        requirements: [
+          {
+            title: "Example credits",
+            status: "incomplete",
+            earnedCredits: 30,
+            requiredCredits: 90,
+          },
+        ],
+      });
+      expect(semester.degreeAudit?.earnedCredits).toBeUndefined();
+      expect(semester.degreeAudit?.requiredCredits).toBeUndefined();
     }
     expect(await store.listArchivedTerms()).toHaveLength(0);
   } finally {
     await store.close();
     vi.useRealTimers();
   }
+});
+
+describe("Concordia audit state validation", () => {
+  const uni = getUniversity("concordia");
+  const audit = uni.audit!;
+  if (audit.driver !== "peoplesoft_cs") throw new Error("Expected PeopleSoft audit");
+  const field = "DERIVED_SAA_DPR_SSR_STDNT_INSTCAR$63$";
+  const generate = "DERIVED_SAA_DPR_SSS_PB_CHANGE";
+  const expand = "DERIVED_SAA_DPR_SSS_EXPAND_ALL";
+  const component = `${audit.origin}${audit.componentBase}${audit.academicRequirements}`;
+  const form = (state: string, inner: string) =>
+    `<form name="win0" action="${component}"><input type="hidden" name="ICStateNum" value="${state}">${inner}</form>`;
+  const chooser = (selected = true, extra = "", label = "Undergraduate") =>
+    `<select name="${field}" id="${field}" onchange="submitAction_win0(document.win0,this.name,event)"><option value="1" ${selected ? "selected" : ""}>1 - Concordia University &gt; ${label}</option>${extra}<option value="" ${selected ? "" : "selected"}>You must select a career to continue...</option></select>`;
+  const generateButton = `<input type="button" id="${generate}" value="Generate">`;
+  const expandButton = `<input type="button" id="${expand}" value="Expand All">`;
+  const expanded = `<a title="Collapse section Example requirement" name="DERIVED_SAA_DPR_GROUPBOX1$0"></a><li>Units: 6 required, 3 taken, 3 needed</li>`;
+  const collapsed = `<a title="Expand section Example hidden requirement" name="DERIVED_SAA_DPR_GROUPBOX3$1"></a>`;
+  const ambiguous = chooser(
+    true,
+    '<option value="2">2 - Concordia University &gt; Graduate</option>',
+  );
+  const unknown = chooser(
+    true,
+    '<option value="2">2 - Concordia University &gt; Independent</option>',
+  );
+  const initial = form("1", chooser(false) + generateButton.replace(">", " disabled>"));
+  const selected = form("2", chooser() + generateButton);
+  const generated = form("3", expandButton + collapsed);
+  const response = (html: string, status = 200, redirectedToSso = false): PortalFetchResult => ({
+    html,
+    status,
+    redirectedToSso,
+    finalUrl: component,
+  });
+  const run = async (pages: ReadonlyArray<PortalFetchResult>) => {
+    const store = createSqliteSemesterStore({ dataDir: makeTempDir() });
+    const syncedAt = "2026-12-23T15:00:00.000Z";
+    const previousAudit = {
+      runDate: "2026-12-22",
+      requirements: [
+        { title: "Saved synthetic requirement", status: "complete" as const, remainingCourses: [] },
+      ],
+    };
+    const calls: Array<URLSearchParams> = [];
+    try {
+      await store.updateSettings({ universityId: "concordia" });
+      await store.applyAuditSync({
+        universityId: "concordia",
+        degreeAudit: previousAudit,
+        sources: [],
+        syncedAt,
+      });
+      const before = (await store.getSemester()).connections.find(
+        (c) => c.provider === "uachieve_audit",
+      );
+      await syncPeopleSoftAudit(
+        {
+          store,
+          universityId: "concordia",
+          uni,
+          syncedAt,
+          emit: () => {},
+          lookupCourseId: () => undefined,
+          normCode: (code) => code,
+          fetchPortalPage: async (_, o) => {
+            calls.push(new URLSearchParams(o.body));
+            return pages[calls.length - 1] ?? response("", 500);
+          },
+        },
+        audit,
+        before,
+      );
+      const sem = await store.getSemester();
+      return {
+        calls,
+        previousAudit,
+        summary: sem.degreeAudit,
+        connection: sem.connections.find((c) => c.provider === "uachieve_audit"),
+      };
+    } finally {
+      await store.close();
+    }
+  };
+  it("generates from a preselected single career, using the fresh form, and imports credit-only requirements", async () => {
+    const { calls, summary, connection } = await run([
+      response(selected),
+      response(generated),
+      response(expanded),
+    ]);
+    expect(calls.map((p) => p.get("ICAction"))).toEqual([null, generate, expand]);
+    expect(calls[1]?.get(field)).toBe("1");
+    expect(calls[1]?.get("ICStateNum")).toBe("2");
+    expect(calls[2]?.get("ICStateNum")).toBe("3");
+    expect(connection?.state).toBe("connected");
+    expect(summary?.requirements).toEqual([
+      {
+        title: "Example requirement",
+        status: "incomplete",
+        earnedCredits: 3,
+        requiredCredits: 6,
+        remainingCourses: [],
+        summary: "Remaining credits according to the official report.",
+      },
+    ]);
+    expect(summary?.earnedCredits).toBeUndefined();
+  });
+  const failures: ReadonlyArray<
+    [string, ReadonlyArray<PortalFetchResult>, "error" | "needs_reauth"]
+  > = [
+    ["ambiguous preselected careers", [response(form("1", ambiguous + generateButton))], "error"],
+    ["ambiguous open report", [response(form("1", ambiguous + expandButton + expanded))], "error"],
+    ["unknown non-CE career", [response(form("1", unknown + generateButton))], "error"],
+    [
+      "CE only",
+      [response(form("1", chooser(true, "", "Continuing Education") + generateButton))],
+      "error",
+    ],
+    [
+      "disabled Generate",
+      [response(selected.replace('value="Generate"', 'value="Generate" disabled'))],
+      "error",
+    ],
+    ["missing Generate", [response(form("1", chooser()))], "error"],
+    [
+      "Generate outside the career form",
+      [response(form("1", chooser()) + generateButton)],
+      "error",
+    ],
+    [
+      "Generate inside a script",
+      [response(form("1", chooser() + `<script>const template = '${generateButton}';</script>`))],
+      "error",
+    ],
+    [
+      "different PeopleSoft component",
+      [response(selected.replace("SAA_SS_DPR_ADB", "SSS_STUDENT_CENTER"))],
+      "error",
+    ],
+    ["truncated report", [response(form("1", expanded).replace("</form>", ""))], "error"],
+    [
+      "an unrelated Expand All control",
+      [response(generated.replace(expand, "OTHER_EXPAND_ALL"))],
+      "error",
+    ],
+    ["generate without selector", [response(form("1", generateButton))], "error"],
+    [
+      "missing selection postback handler",
+      [
+        response(
+          initial.replace('onchange="submitAction_win0(document.win0,this.name,event)"', ""),
+        ),
+      ],
+      "error",
+    ],
+    ["selection response not selected", [response(initial), response(initial)], "error"],
+    ["select HTTP error", [response(initial), response("", 500)], "error"],
+    [
+      "select not authorized",
+      [response(initial), response("You are not authorized for this page")],
+      "error",
+    ],
+    ["select SSO loss", [response(initial), response("", 200, true)], "needs_reauth"],
+    ["generate HTTP error", [response(selected), response("", 500)], "error"],
+    [
+      "generate not authorized",
+      [response(selected), response("You are not authorized for this page")],
+      "error",
+    ],
+    [
+      "generate session expired",
+      [response(selected), response("<p>Your session has timed out.</p>")],
+      "needs_reauth",
+    ],
+    [
+      "generated report ambiguous",
+      [response(selected), response(form("3", ambiguous + expandButton + expanded))],
+      "error",
+    ],
+    ["expand HTTP error", [response(selected), response(generated), response("", 500)], "error"],
+    [
+      "expand unauthorized",
+      [response(selected), response(generated), response("You are not authorized for this page")],
+      "error",
+    ],
+    [
+      "expand session lost",
+      [response(selected), response(generated), response("", 401)],
+      "needs_reauth",
+    ],
+    [
+      "remaining collapsed section",
+      [response(selected), response(generated), response(expanded + collapsed)],
+      "error",
+    ],
+    ["collapsed without Expand All", [response(expanded + collapsed)], "error"],
+    ["Expand All without form", [response(expandButton + collapsed)], "error"],
+    ["unreadable report", [response("<p>No report</p>")], "error"],
+    [
+      "final report wrong career",
+      [
+        response(selected),
+        response(generated),
+        response(chooser(true).replace('value="1"', 'value="3"') + expanded),
+      ],
+      "error",
+    ],
+  ];
+  it.each(failures)("preserves the saved audit after %s", async (_name, pages, state) => {
+    const { calls, summary, previousAudit, connection } = await run(pages);
+    expect(calls).toHaveLength(pages.length);
+    expect(connection?.state).toBe(state);
+    expect(summary).toEqual(previousAudit);
+  });
 });
 
 describe("SIS that lists only the next term between terms", () => {

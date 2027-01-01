@@ -776,6 +776,13 @@ export function emptyDegreeMessage(uni: UniversityProfile): string {
     : `Hayzen can't sync your program or transcript from ${uni.shortName} yet.`;
 }
 
+/** Keep existing audit placeholders except where Concordia and Sheridan do not report these totals. */
+export function showAuditStatistic(uni: UniversityProfile, value: number | undefined): boolean {
+  return (
+    value !== undefined || (uni.id !== "concordia" && uni.id !== "sheridan" && Boolean(uni.sis))
+  );
+}
+
 function DegreeAudit() {
   const semester = useSemester();
   const audit = semester.degreeAudit;
@@ -802,9 +809,9 @@ function DegreeAudit() {
       </Section>
     );
   }
+  // Concordia, Sheridan and UIUC do not reliably publish the aggregate figures in their audit reports.
   const uni = getUniversity(semester.universityId);
-  const expects = (value: number | undefined) =>
-    value !== undefined || (Boolean(uni.sis) && uni.id !== "sheridan");
+  const expects = (value: number | undefined) => showAuditStatistic(uni, value);
   const counts = {
     complete: audit.requirements.filter((r) => r.status === "complete").length,
     in_progress: audit.requirements.filter((r) => r.status === "in_progress").length,
