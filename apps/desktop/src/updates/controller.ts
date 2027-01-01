@@ -2,6 +2,7 @@
 // apps/desktop/src/updates/DesktopUpdates.ts (MIT) without the Effect runtime:
 // check 15s after launch, every hour, and 15s after the computer wakes; download in the background;
 // install when the student quits or asks to restart; never offer a downgrade.
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -76,6 +77,27 @@ export function startUpdateController(options: UpdateControllerOptions): void {
   // electron-builder drops a `package-type` marker into resources for .deb installs.
   const isDeb =
     process.platform === "linux" && existsSync(join(process.resourcesPath, "package-type"));
+  // apt can update a .deb install while it is open. True once it has finished installing the waiting
+  // version or a newer one. Before it has finished, the new program may not start.
+  const alreadyInstalled = () => {
+    if (!isDeb) return false;
+    const query = ["-W", "-f", "${db:Status-Status} ${Version}", "hayzen"];
+    const result = spawnSync("dpkg-query", query, { encoding: "utf8", timeout: 5000 });
+    const match = /^(\S+) (\S+)$/.exec(result.stdout ?? "");
+    const downloaded = state.downloadedVersion;
+    if (result.status !== 0 || !match || !downloaded)
+      throw new Error(
+        "Could not check the installed Hayzen version. Try again after apt finishes.",
+      );
+    const installed = match[1] === "installed";
+    const compare = ["--compare-versions", match[2]!, installed ? "ge" : "gt", downloaded];
+    const { status } = spawnSync("dpkg", compare, { timeout: 5000 });
+    if (status === 1) return false;
+    if (status !== 0) throw new Error("Could not compare Hayzen package versions.");
+    if (!installed)
+      throw new Error("A newer Hayzen package is being installed. Let apt finish first.");
+    return true;
+  };
   const unsignedMac = process.platform === "darwin" && buildInfo.macSigned === false;
   // Squirrel.Mac refuses unsigned apps, so those replace their own .app when they can.
   const macBundle = unsignedMac ? replaceableBundle(process.execPath) : null;
@@ -244,6 +266,10 @@ export function startUpdateController(options: UpdateControllerOptions): void {
       onInstallError = fail;
       if (macBundle) {
         installMacUpdate(true);
+        app.quit();
+      } else if (alreadyInstalled()) {
+        // Installing the waiting download would change nothing, or put an older version back.
+        app.relaunch();
         app.quit();
       } else engine.quitAndInstall();
     } catch (err) {
