@@ -117,7 +117,7 @@ describe("Sheridan registrations and history", () => {
       await t.syncSis();
       await store.applySisSync(t.applySisSync.mock.calls[0]![0]);
       const tool = HAYZEN_TOOLS.find((x) => x.name === "get_class_schedule")!;
-      const ask = async (args: object) => (await tool.execute(args, store)).data;
+      const ask = async (args: Record<string, unknown>) => (await tool.execute(args, store)).data;
       expect(await ask({})).toMatchObject({
         registrations: [{ code: "TEST 12345" }, { code: "TEST 12346" }],
       });
